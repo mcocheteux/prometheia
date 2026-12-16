@@ -74,7 +74,7 @@ jobs:
           "installer_sha256=$hash" >> $env:GITHUB_OUTPUT
       - name: Upload the unsigned build
         id: upload
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: prometheia-windows-x64-unsigned-build
           path: ${{ runner.temp }}/windows-beta/
@@ -197,7 +197,7 @@ jobs:
             printf 'run=%s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
           } > smoke-results.txt
       - name: Upload the verified unsigned beta
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: prometheia-windows-x64-unsigned-beta
           path: windows-beta/
@@ -206,7 +206,7 @@ jobs:
       - name: Upload the tested installer for SignPath
         if: github.event_name == 'workflow_dispatch' && inputs.sign_release && github.ref_protected && github.event.repository.private == false
         id: signpath_input
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: prometheia-windows-x64-signpath-input
           path: windows-beta/Prometheia_0.6.0_x64-setup.exe
