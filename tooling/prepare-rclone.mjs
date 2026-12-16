@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const upstream = '1.76.1';
@@ -20,7 +20,16 @@ if (!host) throw new Error('No bundled rclone for this platform and architecture
 const [platform, triple, goDigest, helperDigest] = host;
 const windows = process.platform === 'win32';
 const suffix = windows ? '.exe' : '';
-const tar = windows ? 'tar.exe' : 'tar';
+const toolchainTar = windows ? join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+// Windows' system tar rejects the UTF-8 paths in the rclone source archive.
+// Git for Windows includes GNU tar, while the system tar can extract the Go ZIP.
+const sourceTar = windows
+  ? join(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), '../../..', 'usr', 'bin', 'tar.exe')
+  : toolchainTar;
+const sourceTarFlags = windows ? ['--force-local'] : [];
+const sourceTarOptions = windows
+  ? { env: { ...process.env, LC_ALL: 'C.UTF-8', PATH: [dirname(sourceTar), process.env.PATH].join(delimiter) } }
+  : undefined;
 const output = fileURLToPath(new URL('../src-tauri/target/cloud-tools/', import.meta.url));
 mkdirSync(output, { recursive: true });
 
@@ -55,7 +64,7 @@ const archive = download(
   `https://codeload.github.com/rclone/rclone/tar.gz/refs/tags/v${upstream}`,
   sourceDigest,
 );
-const notice = execFileSync(tar, ['-xOf', archive, `rclone-${upstream}/COPYING`]);
+const notice = execFileSync(sourceTar, [...sourceTarFlags, '-xOf', archive, `rclone-${upstream}/COPYING`], sourceTarOptions);
 writeFileSync(join(output, 'rclone-README.txt'), notice);
 
 const helper = join(output, `prometheia-rclone-${triple}${suffix}`);
@@ -65,13 +74,13 @@ const scratch = mkdtempSync(join(output, 'rclone-build-'));
 try {
   const source = join(scratch, 'source');
   mkdirSync(source);
-  execFileSync(tar, ['-xf', archive, '--strip-components', '1', '-C', source]);
+  execFileSync(sourceTar, [...sourceTarFlags, '-xf', archive, '--strip-components', '1', '-C', source], sourceTarOptions);
   const patch = fileURLToPath(new URL('./rclone-go-security.patch', import.meta.url));
   execFileSync('git', ['apply', '--unidiff-zero', patch], { cwd: source, env: { ...process.env, GIT_CEILING_DIRECTORIES: scratch }, stdio: 'inherit' });
 
   const goArchive = `go${goVersion}.${platform}.${windows ? 'zip' : 'tar.gz'}`;
   const goPackage = download(goArchive, `https://go.dev/dl/${goArchive}`, goDigest);
-  execFileSync(tar, ['-xf', goPackage, '-C', scratch]);
+  execFileSync(toolchainTar, ['-xf', goPackage, '-C', scratch]);
   const go = join(scratch, 'go', 'bin', `go${suffix}`);
   const built = join(scratch, `rclone${suffix}`);
   const [os, arch] = platform.split('-');
