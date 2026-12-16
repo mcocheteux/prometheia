@@ -28,7 +28,7 @@ jobs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       installer_sha256: ${{ steps.stage.outputs.installer_sha256 }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -90,7 +90,7 @@ jobs:
       matrix:
         stage: ${{ fromJSON(vars.PROMETHEIA_WINDOWS_BASELINE_URL != '' && '["fresh","upgrade"]' || '["fresh"]') }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
