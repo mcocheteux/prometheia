@@ -45,3 +45,13 @@ The Windows beta workflow verifies a fresh installation by default. To add the W
 In Chrome, Edge, or Brave, open the extensions page, enable Developer mode, and choose **Load unpacked**. Select the [extension directory](../extension/) from the matching desktop source. The popup previews the active tab and hands the citation to the app through its registered protocol handler. Try a DOI landing page and a direct PDF using a disposable library.
 
 For a release, include the `extension` directory, `LICENSE`, and `COPYRIGHT` from the same commit as the installers. Publish the matching Corresponding Source alongside the candidate artifacts, including the build scripts and the source and notices required by bundled dependencies. Share SHA-256 checksums for the installers, source archive, and connector.
+
+
+## Publish the stable Linux APT archive
+
+The [Mattiko Linux guide](https://mattiko.com/prometheia/linux/) configures the signed archive at `https://apt.mattiko.com/`. The `stable` suite tracks Prometheia releases on amd64. It does not refer to a Debian release codename.
+
+1. Prepare a clean staging directory. Put the verified public release's `prometheia` package under `pool/main/p/prometheia/`, keeping published package filenames versioned. Verify the SHA-256 against the GitHub release. Leave the pool empty if no release is public.
+2. Run `sh tooling/build-apt-index.sh /path/to/staging ARCHIVE_FINGERPRINT` with Debian's `dpkg-dev`, `apt-utils`, and GnuPG installed. The script generates and signs the metadata, exports the public key, and verifies `InRelease`. Use the archive signing key in a private keyring. For noninteractive local signing, `PROMETHEIA_APT_PASSPHRASE_FILE` accepts the path to a private passphrase file.
+3. Deploy the staged archive as static files in the `prometheia-apt` Vercel project. Keep the existing root page and cache settings. Upload only `pool/`, `dists/`, the exported public key, and hosting files. Keep the private key and test archives local.
+4. Verify `apt update`, `apt install prometheia`, and upgrade from the previous package in a disposable Debian or Ubuntu environment. Publish the release's matching source and notices with the installers.
