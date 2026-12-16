@@ -2,14 +2,16 @@
   <img src="src-tauri/icons/icon.png" width="72" height="72" alt="">
   <h1>Prometheia</h1>
   <p><strong>Find the passage. Cite the page.</strong></p>
-  <p>A fast, local-first research library built in Rust. Bring your Zotero library, search across PDFs, and turn the evidence into a project you can cite.</p>
-  <p><a href="https://github.com/mcocheteux/prometheia/releases"><strong>Get Prometheia</strong></a> · <a href="#move-from-zotero">Move from Zotero</a> · <a href="#benchmark">See the benchmark</a> · <a href="https://mattiko.com/prometheia/">Product page</a></p>
+  <p>A fast, local-first reference manager built in Rust. Bring your Zotero library, give Codex or Claude access to selected papers through MCP, and sync with storage you already use.</p>
+  <p><a href="docs/DEVELOPMENT.md"><strong>Build Prometheia</strong></a> · <a href="#move-from-zotero">Move from Zotero</a> · <a href="docs/USER_GUIDE.md#give-codex-or-claude-access">Connect an agent</a> · <a href="https://mattiko.com/prometheia/">Product page</a></p>
   <p>macOS and Linux · Windows open beta · GNU AGPLv3</p>
 </div>
 
-![Library with a reading shortcut, folders, and the selected paper's PDF preview](docs/images/library.webp)
+- **[Local MCP for Codex and Claude](#give-agents-sources-they-can-cite).** Let agents search the PDFs in collections you share, cite the exact pages, and draft research projects for your review.
+- **[93% less time for title search](#benchmark).** Prometheia also showed the first PDF page in 78% less time than Zotero 10.0.10 in the same 10,000-reference Linux benchmark.
+- **[Sync with your own storage](#sync-with-storage-you-already-use).** Set up Dropbox, OneDrive, WebDAV, or a synced folder in the app. Google Drive works with a desktop OAuth client you provide.
 
-**93% less time for title search. 78% less time to the first PDF page.** Measured on the 0.6.0 Linux candidate against Zotero 10.0.10 on a shared 10,000-reference fixture. [Method and raw results](BENCHMARK.md#prometheia-060-linux-beta-vs-zotero)
+![Library with a reading shortcut, folders, and the selected paper's PDF preview](docs/images/library.webp)
 
 <details>
 <summary><strong>Watch the workflow in 12 seconds</strong></summary>
@@ -38,6 +40,14 @@ Check [GitHub Releases](https://github.com/mcocheteux/prometheia/releases) for a
 
 ## From a library of papers to a draft
 
+### Give agents sources they can cite
+
+Share only the collections you choose through local MCP. Agents can find passages across papers, follow related works, and cite physical PDF pages. Let an agent propose a project, organize papers, save PDF searches, or draft an evidence table. Check the quotes, edit the findings, and approve the changes you want in Prometheia. [Set up Codex or Claude](docs/USER_GUIDE.md#give-codex-or-claude-access) · [Review a project proposal](docs/USER_GUIDE.md#review-an-agent-project-proposal)
+
+![Review screen with selected papers, a saved search, and an editable evidence row linked to its PDF page](docs/images/agent-review.webp)
+
+Try asking an agent to compare the methods used by three papers in a shared folder and propose an evidence table. Each row can link back to its source page.
+
 ### Search the text and reopen the evidence
 
 Find passages across indexed PDFs and jump to the matching physical page. Compare the best match from each paper, copy a result with its citation and a page link, or annotate PDFs in tabs that remember where you left off. Projects collect source papers, evidence rows, and figures for Markdown and BibTeX export. [Research workflow](docs/USER_GUIDE.md#research-features-in-the-development-build)
@@ -50,15 +60,7 @@ Browse authors, topics, and tags in the interactive Research Map. Open a group t
 
 ![The full Research Map with linked topics and papers in the selected group](docs/images/research-map.webp)
 
-### Put Codex or Claude to work on your sources
-
-Share only the collections you choose through local MCP. Agents can find passages across papers, follow related works, and cite physical PDF pages. Let an agent propose a project, organize papers, save PDF searches, or draft an evidence table. Check the quotes, edit the findings, and approve the changes you want in Prometheia. [Agent setup and project review](docs/USER_GUIDE.md#review-an-agent-project-proposal)
-
-![Review screen with selected papers, a saved search, and an editable evidence row linked to its PDF page](docs/images/agent-review.webp)
-
-Try asking an agent to compare the methods used by three papers in a shared folder and propose an evidence table. Each row can link back to its source page.
-
-### Sync your way and keep a separate backup
+### Sync with storage you already use
 
 Connect Dropbox, OneDrive, WebDAV, or a synced folder in the app. Google Drive is supported with a desktop OAuth client you provide. Sync changes across devices or make a separate checksummed backup to restore later. [Sync setup](docs/USER_GUIDE.md#sync-across-devices) · [Backup and restore](docs/USER_GUIDE.md#back-up-and-restore-your-library)
 
