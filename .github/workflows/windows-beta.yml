@@ -50,10 +50,10 @@ jobs:
         run: rustup override set 1.96.0-x86_64-pc-windows-msvc
       - name: Install locked JavaScript dependencies
         run: npm ci --no-fund --no-audit
-      - name: Run candidate tests
-        run: npm run verify:candidate
       - name: Build unsigned NSIS installer
         run: npm run package:windows
+      - name: Run candidate tests
+        run: npm run verify:candidate
       - name: Stage installer, checksum and source commit
         id: stage
         run: |

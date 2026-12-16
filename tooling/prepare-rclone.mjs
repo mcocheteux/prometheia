@@ -64,7 +64,8 @@ const archive = download(
   `https://codeload.github.com/rclone/rclone/tar.gz/refs/tags/v${upstream}`,
   sourceDigest,
 );
-const notice = execFileSync(sourceTar, [...sourceTarFlags, '-xOf', archive, `rclone-${upstream}/COPYING`], sourceTarOptions);
+const sourceArchive = windows ? archive.replaceAll('\\', '/') : archive;
+const notice = execFileSync(sourceTar, [...sourceTarFlags, '-xOf', sourceArchive, `rclone-${upstream}/COPYING`], sourceTarOptions);
 writeFileSync(join(output, 'rclone-README.txt'), notice);
 
 const helper = join(output, `prometheia-rclone-${triple}${suffix}`);
@@ -74,7 +75,10 @@ const scratch = mkdtempSync(join(output, 'rclone-build-'));
 try {
   const source = join(scratch, 'source');
   mkdirSync(source);
-  execFileSync(sourceTar, [...sourceTarFlags, '-xf', archive, '--strip-components', '1', '-C', source], sourceTarOptions);
+  execFileSync(sourceTar, [...sourceTarFlags, '-xf', sourceArchive, '--strip-components', '1'], {
+    ...sourceTarOptions,
+    cwd: source,
+  });
   const patch = fileURLToPath(new URL('./rclone-go-security.patch', import.meta.url));
   execFileSync('git', ['apply', '--unidiff-zero', patch], { cwd: source, env: { ...process.env, GIT_CEILING_DIRECTORIES: scratch }, stdio: 'inherit' });
 
