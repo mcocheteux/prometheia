@@ -54,6 +54,13 @@ Find passages across indexed PDFs and jump to the matching physical page. Compar
 
 ![PDF search results grouped by paper with page links and Copy with citation actions](docs/images/pdf-search.webp)
 
+<details>
+<summary>See the PDF reader</summary>
+
+![PDF reader with a highlighted passage and the annotations panel open](docs/images/reader.webp)
+
+</details>
+
 ### Explore how papers connect
 
 Browse authors, topics, and tags in the interactive Research Map. Open a group to see its papers or follow DOI mentions to the PDF pages where they appear. Add the same paper to several folders without making another library record. [Search and organize](docs/USER_GUIDE.md#search-and-organize)
@@ -63,6 +70,8 @@ Browse authors, topics, and tags in the interactive Research Map. Open a group t
 ### Sync with storage you already use
 
 Connect Dropbox, OneDrive, WebDAV, or a synced folder in the app. Google Drive is supported with a desktop OAuth client you provide. Sync changes across devices or make a separate checksummed backup to restore later. [Sync setup](docs/USER_GUIDE.md#sync-across-devices) · [Backup and restore](docs/USER_GUIDE.md#back-up-and-restore-your-library)
+
+![Library sync dialog with Dropbox selected, automatic sync, and backup controls](docs/images/sync-backup.webp)
 
 Save papers from Chrome, Edge, or Brave with the Chromium connector included alongside the desktop builds. Review capture metadata, attach a PDF, and file the existing record if the paper is already in your library. [Connector setup](docs/USER_GUIDE.md#capture-from-a-browser)
 
