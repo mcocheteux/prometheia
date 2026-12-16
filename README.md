@@ -2,13 +2,13 @@
   <img src="src-tauri/icons/icon.png" width="72" height="72" alt="">
   <h1>Prometheia</h1>
   <p><strong>Find the passage. Cite the page.</strong></p>
-  <p>A fast, local-first reference manager built in Rust. Bring your Zotero library, give Codex or Claude access to selected papers through MCP, and sync with storage you already use.</p>
+  <p>A fast, local-first reference manager <strong>built in Rust</strong>. Bring your Zotero library, give Codex or Claude access to selected papers through MCP, and sync with storage you already use.</p>
   <p><a href="docs/DEVELOPMENT.md"><strong>Build Prometheia</strong></a> · <a href="#move-from-zotero">Move from Zotero</a> · <a href="docs/USER_GUIDE.md#give-codex-or-claude-access">Connect an agent</a> · <a href="https://mattiko.com/prometheia/">Product page</a></p>
   <p>macOS and Linux · Windows open beta · GNU AGPLv3</p>
 </div>
 
 - **[Local MCP for Codex and Claude](#give-agents-sources-they-can-cite).** Let agents search the PDFs in collections you share, cite the exact pages, and draft research projects for your review.
-- **[93% less time for title search](#benchmark).** Prometheia also showed the first PDF page in 78% less time than Zotero 10.0.10 in the same 10,000-reference Linux benchmark.
+- **[1,323% faster title search](#benchmark).** Prometheia also opened the first PDF page 360% faster than Zotero 10.0.10 on the same 10,000-reference Linux fixture.
 - **[Sync with your own storage](#sync-with-storage-you-already-use).** Set up Dropbox, OneDrive, WebDAV, or a synced folder in the app. Google Drive works with a desktop OAuth client you provide.
 
 ![Library with a reading shortcut, folders, and the selected paper's PDF preview](docs/images/library.webp)
@@ -68,14 +68,14 @@ Save papers from Chrome, Edge, or Brave with the Chromium connector included alo
 
 ## Benchmark
 
-| Task | Prometheia | Zotero | Reduction |
+| Metric | Prometheia | Zotero | Improvement |
 | --- | ---: | ---: | ---: |
-| Title search | 45.6 ms | 649.0 ms | **93.0%** |
-| Show the first PDF page | 166.2 ms | 765.2 ms | **78.3%** |
-| Library memory | 270.9 MiB | 427.4 MiB | **36.6%** |
-| Reader memory | 305.2 MiB | 541.3 MiB | **43.6%** |
+| Title search | 45.6 ms | 649.0 ms | **1,323% faster** |
+| Show the first PDF page | 166.2 ms | 765.2 ms | **360% faster** |
+| Library memory footprint | 270.9 MiB | 427.4 MiB | **36.6% lighter** |
+| Reader memory footprint | 305.2 MiB | 541.3 MiB | **43.6% lighter** |
 
-Medians from two completed paired trials on Debian 12. Both apps opened copies of the same 10,000-reference synthetic fixture with 20 one-page PDFs. Memory is process-tree proportional set size (PSS). [Method and earlier results](BENCHMARK.md) · [Raw samples](benchmark/results/linux-0.6.0-vs-zotero-10.0.10.json)
+Medians from two completed paired trials on Debian 12. Both apps opened copies of the same 10,000-reference synthetic fixture with 20 one-page PDFs. Speed gains use the ratio of Zotero’s time to Prometheia’s time, minus one. Memory is process-tree proportional set size (PSS). [Method and earlier results](BENCHMARK.md) · [Raw samples](benchmark/results/linux-0.6.0-vs-zotero-10.0.10.json)
 
 ## Project links
 
