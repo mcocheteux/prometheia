@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prometheia · Research library</title>
+  <link rel="icon" type="image/png" href="src-tauri/icons/48x48.png">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div id="app"></div>
+  <dialog id="import-dialog" aria-labelledby="import-heading">
+    <form id="import-form" method="dialog"></form>
+  </dialog>
+  <div id="pdf-drop-target" aria-hidden="true" hidden>Drop PDFs to add them to your library</div>
+  <div id="toast" role="status" hidden></div>
+  <div id="reading-undo" aria-label="Recent changes" role="region" hidden></div>
+</body>
+</html>

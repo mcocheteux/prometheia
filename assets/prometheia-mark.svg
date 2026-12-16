@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-labelledby="title">
+  <title id="title">Prometheia torch</title>
+  <rect width="48" height="48" rx="12" fill="#211538"/>
+  <path fill="#FFAD77" d="M25 5.5c1.6 6.4 8.7 8.4 8.7 15a9.7 9.7 0 0 1-19.4.1c0-3.1 1.7-5.8 4.9-8.3-.4 3.2.6 4.7 1.7 5.4 2.7-2.9 4.5-6.7 4.1-12.2Z"/>
+  <path fill="#FFE5B5" d="M25.4 17.8c.7 3.6 3.2 4.1 3.2 7a4.6 4.6 0 0 1-9.2 0c0-2 2-4.4 6-7Z"/>
+  <path fill="#DED1FF" d="M14.4 30.2h19.2l-4.5 4.5h-3v7.5L24 40.3l-2.1 1.9v-7.5h-3Z"/>
+</svg>

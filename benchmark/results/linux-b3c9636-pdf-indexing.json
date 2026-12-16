@@ -1,0 +1,38 @@
+[
+  {
+    "trial": 0,
+    "build": "baseline",
+    "pdfs": 800,
+    "milliseconds": 3077.2
+  },
+  {
+    "trial": 0,
+    "build": "candidate",
+    "pdfs": 800,
+    "milliseconds": 810.5
+  },
+  {
+    "trial": 1,
+    "build": "candidate",
+    "pdfs": 800,
+    "milliseconds": 507.3
+  },
+  {
+    "trial": 1,
+    "build": "baseline",
+    "pdfs": 800,
+    "milliseconds": 3034.8
+  },
+  {
+    "trial": 2,
+    "build": "baseline",
+    "pdfs": 800,
+    "milliseconds": 3444.9
+  },
+  {
+    "trial": 2,
+    "build": "candidate",
+    "pdfs": 800,
+    "milliseconds": 557.7
+  }
+]

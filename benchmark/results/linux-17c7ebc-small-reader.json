@@ -1,0 +1,66 @@
+{
+  "baseline": [
+    {
+      "search_ms": [
+        108.7,
+        108.4,
+        81.9
+      ],
+      "reader_ms": 233.3,
+      "library_pss": 364.24,
+      "reader_pss": 434.63
+    },
+    {
+      "search_ms": [
+        79.2,
+        79.3,
+        80.5
+      ],
+      "reader_ms": 251.7,
+      "library_pss": 361.73,
+      "reader_pss": 437.75
+    },
+    {
+      "search_ms": [
+        78.8,
+        78.4,
+        78.7
+      ],
+      "reader_ms": 243.9,
+      "library_pss": 361.58,
+      "reader_pss": 437.78
+    }
+  ],
+  "candidate-final": [
+    {
+      "search_ms": [
+        111.3,
+        82.9,
+        76.9
+      ],
+      "reader_ms": 264.2,
+      "library_pss": 360.88,
+      "reader_pss": 433.75
+    },
+    {
+      "search_ms": [
+        79.2,
+        79.4,
+        80.1
+      ],
+      "reader_ms": 302.4,
+      "library_pss": 360.99,
+      "reader_pss": 430.41
+    },
+    {
+      "search_ms": [
+        107.6,
+        79.0,
+        79.4
+      ],
+      "reader_ms": 241.6,
+      "library_pss": 360.5,
+      "reader_pss": 432.57
+    }
+  ]
+}

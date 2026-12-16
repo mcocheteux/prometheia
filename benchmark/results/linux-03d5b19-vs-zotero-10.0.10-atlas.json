@@ -1,0 +1,101 @@
+{
+  "prometheia_source": "03d5b195b934c46054b540a7e42a76b093b5052b",
+  "prometheia_deb_sha256": "bce341d7a22f52e847d4bf9897a7d8ee997d74f6542c0fdf6960041a21b37c41",
+  "zotero_version": "10.0.10",
+  "zotero_build": "20261204171223",
+  "references": 500,
+  "pdf_sha256": {
+    "fixture-0000.pdf": "6ad8c6875b98ce94e5dcc600e91d7be4c9d441847d66ddf4e4871ad9509d91c7",
+    "fixture-0001.pdf": "f702efdf856168791aaa4d2f13716952a31930da08f856b24498835ba4113dc4",
+    "fixture-0002.pdf": "955a04eb6184e60d674a0c918e5859912753880ed9dfe5fbc9be873f36f75307",
+    "fixture-0003.pdf": "abef87ff0fbc1a3a4f096eb8ec2e53aae712e2bac992c001b6e5fadb35caab9c",
+    "fixture-0004.pdf": "8d5baf589400bc8b34272dd387a02e35f410957b78a4d077e4ef6bd791aaeaad",
+    "fixture-0005.pdf": "21c39e647d783f0c9d93dd435b79a8a95d1e2554d8ba7081c6ff2cbb489469fc",
+    "fixture-0006.pdf": "cf8a0f202f5acb826acf5a9f2e753966c14d313d635f2830ad47ed2481e49577",
+    "fixture-0007.pdf": "258476b961c1fe6ff7a5418c6b63719d78575888fa82dafd2cb5d3ef617f59cf",
+    "fixture-0008.pdf": "b39a9490129f21d914891689c90e0f0fca807263d153d0b1d135f268840bc9b6",
+    "fixture-0009.pdf": "a53f90f2d567a6eec09022572fe9e8cabc46ece5f32dcf8d99670789f36cd402",
+    "fixture-0010.pdf": "3d3fa021efb009a6e433905c9e95b70767276407ba0236769940b7c86ea02f37",
+    "fixture-0011.pdf": "b40222fc3a5df8968d887d994cbbc4bd7eb1174409017b074d2785679bd4c771",
+    "fixture-0012.pdf": "56f354c3b0cd95aa69f21301f34353144c473275c4f334ff3836c0939082f91b",
+    "fixture-0013.pdf": "56e4ccb2b8fc4f8bc48fa1c6ff6a76e3747a904089ac7a9331ebfdf8c52298be",
+    "fixture-0014.pdf": "3d460a3b2c719aa6b06e80bf791a8dc74c7b9f6c1282c20a82da12d9e562795f",
+    "fixture-0015.pdf": "2fa4e57898ab6d72a5618ba818fc9c0d064cd98eebc1b4afbfa284e2758b633a",
+    "fixture-0016.pdf": "eb1bf704b02cf29e26ad4d332dd783ecdefab07838fe8e5275be82ca3b9308ca",
+    "fixture-0017.pdf": "3a5e98a4bec322ed81537e82e0aba243d72d48e62ee000698cc1d6d4b9d64ab3",
+    "fixture-0018.pdf": "9698d60fca17e426dd88bca9ba6beb9a7c110e7c0aaf650949f8a14b927871ac",
+    "fixture-0019.pdf": "ee75cd04fd7997b7b191eee830f317609315d20adbe08896b3e37f29f3150f66"
+  },
+  "desktop": "Debian 12.14, 1360 × 900 Xvfb with software rendering, persistent display, no network",
+  "cpu": "Intel Core i7-14650HX",
+  "logical_cpus": "0-11",
+  "harness_sha256": "8f73974ae16b2cc312c6b791d093b5d215d862343d566c00be8192ee069e88bb",
+  "timings_ms_and_pss_mib": {
+    "Prometheia": {
+      "import": [
+        226.7,
+        224.4,
+        225.4
+      ],
+      "search": [
+        45.2,
+        44.0,
+        45.3,
+        45.5,
+        45.5,
+        45.3,
+        44.3,
+        43.8,
+        43.6
+      ],
+      "reader": [
+        313.3,
+        312.3,
+        319.1
+      ],
+      "library_pss_mib": [
+        239.96,
+        240.16,
+        240.37
+      ],
+      "reader_pss_mib": [
+        336.92,
+        337.34,
+        340.53
+      ]
+    },
+    "Zotero": {
+      "import": [
+        6937.0,
+        6959.1,
+        6889.4
+      ],
+      "search": [
+        585.6,
+        566.5,
+        558.1,
+        558.4,
+        562.0,
+        579.6,
+        567.0,
+        639.0,
+        571.3
+      ],
+      "reader": [
+        1161.1,
+        1119.2,
+        1156.6
+      ],
+      "library_pss_mib": [
+        373.82,
+        371.21,
+        369.48
+      ],
+      "reader_pss_mib": [
+        858.03,
+        802.76,
+        803.84
+      ]
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Save to Prometheia",
+  "version": "0.2.3",
+  "description": "Review a paper from the active tab and save it to your Prometheia library.",
+  "permissions": ["activeTab", "scripting"],
+  "icons": { "128": "icon.png" },
+  "action": {
+    "default_title": "Save to Prometheia",
+    "default_icon": "icon.png",
+    "default_popup": "popup.html"
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "baseline": [
+    {
+      "first_page_ms": 908.0,
+      "library_pss_mib": 406.24,
+      "reader_pss_mib": 573.01,
+      "open_pdf_handles": 0
+    },
+    {
+      "first_page_ms": 859.1,
+      "library_pss_mib": 405.94,
+      "reader_pss_mib": 577.95,
+      "open_pdf_handles": 0
+    },
+    {
+      "first_page_ms": 902.2,
+      "library_pss_mib": 405.96,
+      "reader_pss_mib": 570.09,
+      "open_pdf_handles": 0
+    }
+  ],
+  "candidate": [
+    {
+      "first_page_ms": 551.4,
+      "library_pss_mib": 405.83,
+      "reader_pss_mib": 537.82,
+      "open_pdf_handles": 1
+    },
+    {
+      "first_page_ms": 551.0,
+      "library_pss_mib": 405.0,
+      "reader_pss_mib": 527.34,
+      "open_pdf_handles": 1
+    },
+    {
+      "first_page_ms": 595.2,
+      "library_pss_mib": 403.99,
+      "reader_pss_mib": 532.09,
+      "open_pdf_handles": 1
+    }
+  ]
+}

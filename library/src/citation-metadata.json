@@ -1,0 +1,46 @@
+{
+  "types": {
+    "journalArticle": "article-journal",
+    "magazineArticle": "article-magazine",
+    "newspaperArticle": "article-newspaper",
+    "book": "book",
+    "bookSection": "chapter",
+    "conferencePaper": "paper-conference",
+    "thesis": "thesis",
+    "report": "report",
+    "patent": "patent",
+    "webpage": "webpage",
+    "blogPost": "post-weblog",
+    "preprint": "article",
+    "dataset": "dataset",
+    "software": "software",
+    "computerProgram": "software",
+    "manuscript": "manuscript",
+    "encyclopediaArticle": "entry-encyclopedia",
+    "dictionaryEntry": "entry-dictionary",
+    "presentation": "speech",
+    "standard": "standard",
+    "document": "document"
+  },
+  "fields": {
+    "container-title": ["publicationTitle", "bookTitle", "proceedingsTitle", "websiteTitle", "blogTitle", "encyclopediaTitle", "dictionaryTitle"],
+    "collection-title": ["seriesTitle", "series"],
+    "publisher": ["publisher", "university", "institution"],
+    "publisher-place": ["place"],
+    "volume": ["volume"],
+    "issue": ["issue"],
+    "page": ["pages"],
+    "number-of-pages": ["numPages"],
+    "edition": ["edition"],
+    "ISBN": ["ISBN"],
+    "ISSN": ["ISSN"],
+    "language": ["language"],
+    "genre": ["thesisType", "reportType"],
+    "number": ["reportNumber"]
+  },
+  "roles": {
+    "author": ["author", "bookAuthor", "inventor", "programmer", "artist", "composer", "presenter"],
+    "editor": ["editor", "seriesEditor"],
+    "translator": ["translator"]
+  }
+}

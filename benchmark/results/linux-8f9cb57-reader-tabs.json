@@ -1,0 +1,80 @@
+[
+  {
+    "build": "baseline",
+    "trial": 0,
+    "first_page_ms": [
+      425.1,
+      302.2,
+      302.7,
+      264.8,
+      300.3
+    ],
+    "five_open_tabs_pss_mib": 903.82,
+    "open_pdf_handles": 5
+  },
+  {
+    "build": "bounded",
+    "trial": 0,
+    "first_page_ms": [
+      328.9,
+      272.2,
+      308.2,
+      291.1,
+      289.3
+    ],
+    "five_open_tabs_pss_mib": 718.51,
+    "open_pdf_handles": 2
+  },
+  {
+    "build": "bounded",
+    "trial": 1,
+    "first_page_ms": [
+      332.9,
+      331.0,
+      296.5,
+      286.3,
+      265.8
+    ],
+    "five_open_tabs_pss_mib": 718.99,
+    "open_pdf_handles": 2
+  },
+  {
+    "build": "baseline",
+    "trial": 1,
+    "first_page_ms": [
+      328.1,
+      253.2,
+      295.3,
+      253.9,
+      293.7
+    ],
+    "five_open_tabs_pss_mib": 821.13,
+    "open_pdf_handles": 5
+  },
+  {
+    "build": "baseline",
+    "trial": 2,
+    "first_page_ms": [
+      327.0,
+      284.3,
+      292.7,
+      259.6,
+      286.0
+    ],
+    "five_open_tabs_pss_mib": 821.7,
+    "open_pdf_handles": 5
+  },
+  {
+    "build": "bounded",
+    "trial": 2,
+    "first_page_ms": [
+      420.5,
+      271.9,
+      289.4,
+      332.5,
+      288.0
+    ],
+    "five_open_tabs_pss_mib": 720.71,
+    "open_pdf_handles": 2
+  }
+]

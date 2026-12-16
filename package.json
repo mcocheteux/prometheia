@@ -1,0 +1,31 @@
+{
+  "name": "prometheia",
+  "version": "0.6.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
+    "build": "vite build",
+    "desktop": "tauri dev",
+    "package:linux": "sh tooling/prepare-rclone.sh && tauri build --bundles deb --config src-tauri/tauri.cloud.conf.json -- --locked",
+    "package:macos": "sh tooling/package-macos.sh",
+    "package:windows": "node tooling/prepare-rclone.mjs && tauri build --bundles nsis --config src-tauri/tauri.cloud.conf.json -- --locked",
+    "package:windows:distribution": "node tooling/package-windows-distribution.mjs",
+    "test": "node --test",
+    "verify:candidate": "npm test && npm run build && cargo test --release --locked --target-dir src-tauri/target --manifest-path library/Cargo.toml && cargo test --release --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol"
+  },
+  "dependencies": {
+    "@citation-js/core": "^0.9.0",
+    "@citation-js/plugin-bibtex": "^0.9.0",
+    "@citation-js/plugin-csl": "^0.9.0",
+    "@tauri-apps/api": "^2.9.0",
+    "@tauri-apps/plugin-dialog": "^2.6.0",
+    "dompurify": "^3.4.0",
+    "pdfjs-dist": "6.5.438"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "vite": "^7.3.0"
+  }
+}

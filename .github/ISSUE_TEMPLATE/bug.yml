@@ -1,0 +1,38 @@
+name: Bug report
+description: Report a problem with the desktop app, Windows beta, browser connector, or Zotero migration.
+body:
+  - type: markdown
+    attributes:
+      value: Use a synthetic example or redact any screenshots. Keep library databases, private PDFs, and credentials out of the report.
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include your OS version and Prometheia build. Add the Zotero version for migration or the browser version for capture.
+      placeholder: Windows 11, Prometheia 0.6.0 beta, Zotero 10.0.10
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual result
+      description: Include the exact error text if you saw one.
+    validations:
+      required: true
+  - type: textarea
+    id: library
+    attributes:
+      label: Zotero library details
+      description: For migration issues, share rough counts and whether the affected PDFs were stored, linked, or cloud-only.
+  - type: input
+    id: writing
+    attributes:
+      label: Where do you write?
+      description: For citation feedback, name your editor and writing format.
+      placeholder: Quarto, Obsidian, LaTeX, Word, or LibreOffice

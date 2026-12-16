@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Save to Prometheia</title>
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.mjs"></script>
+</head>
+<body>
+  <header>
+    <img src="icon.png" width="25" height="25" alt="">
+    <span>Prometheia</span>
+  </header>
+  <main>
+    <p id="status" role="status">Reading this tab…</p>
+    <article id="reference" aria-labelledby="paper-title" hidden>
+      <p class="publication" id="publication"></p>
+      <h1 id="paper-title"></h1>
+      <p id="authors" class="authors"></p>
+    </article>
+    <footer id="actions" hidden>
+      <a id="open" class="primary">Review in Prometheia</a>
+      <p>Choose a collection and confirm in the desktop app.</p>
+      <details id="recovery">
+        <summary>App didn’t open?</summary>
+        <p>Install or open Prometheia, then try again. Your browser may ask to open the desktop app.</p>
+        <div class="recovery-actions">
+          <a id="retry" class="secondary">Try again</a>
+          <button type="button" class="secondary" id="copy-link">Copy capture link</button>
+        </div>
+        <label id="manual-copy" hidden>Capture link<input id="capture-link" readonly></label>
+        <p id="copy-status" role="status"></p>
+      </details>
+    </footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,222 @@
+name: Windows beta
+
+on:
+  push:
+    branches: [main, 'release/**']
+  workflow_dispatch:
+    inputs:
+      sign_release:
+        description: Submit the tested installer to SignPath on a protected public ref
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  BASELINE_INSTALLER: Prometheia_0.5.0_x64-setup.exe
+  BASELINE_OVERRIDE_URL: ${{ vars.PROMETHEIA_WINDOWS_BASELINE_URL }}
+  BASELINE_OVERRIDE_SHA256: ${{ vars.PROMETHEIA_WINDOWS_BASELINE_SHA256 }}
+
+jobs:
+  build:
+    name: Build Windows x64 installer
+    runs-on: windows-2025
+    timeout-minutes: 60
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      installer_sha256: ${{ steps.stage.outputs.installer_sha256 }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.23.2'
+          architecture: x64
+          cache: npm
+      - name: Validate optional upgrade baseline
+        run: |
+          if ($env:BASELINE_OVERRIDE_URL -or $env:BASELINE_OVERRIDE_SHA256) {
+            if ($env:BASELINE_OVERRIDE_URL -notmatch '^https://' -or
+                $env:BASELINE_OVERRIDE_SHA256 -notmatch '^[0-9A-Fa-f]{64}$') {
+              throw 'Set both an HTTPS baseline installer URL and its SHA-256 digest.'
+            }
+          }
+      - name: Install Rust 1.96.0 x64
+        run: rustup toolchain install 1.96.0-x86_64-pc-windows-msvc --profile minimal
+      - name: Select the release toolchain
+        run: rustup override set 1.96.0-x86_64-pc-windows-msvc
+      - name: Install locked JavaScript dependencies
+        run: npm ci --no-fund --no-audit
+      - name: Run candidate tests
+        run: npm run verify:candidate
+      - name: Build unsigned NSIS installer
+        run: npm run package:windows
+      - name: Stage installer, checksum and source commit
+        id: stage
+        run: |
+          $commit = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $commit -ne $env:GITHUB_SHA) { throw 'Unexpected build commit.' }
+          git diff --exit-code HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Build modified tracked source files.' }
+
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $name = "Prometheia_${version}_x64-setup.exe"
+          $package = Join-Path src-tauri/target/release/bundle/nsis $name
+          $stage = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP windows-beta)
+          $installer = Join-Path $stage.FullName $name
+          Copy-Item -LiteralPath $package -Destination $installer
+          $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath "$installer.sha256" -Value "$hash  $name" -Encoding ascii
+          Set-Content -LiteralPath (Join-Path $stage.FullName source-commit.txt) -Value $commit -Encoding ascii
+          "installer_sha256=$hash" >> $env:GITHUB_OUTPUT
+      - name: Upload the unsigned build
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: prometheia-windows-x64-unsigned-build
+          path: ${{ runner.temp }}/windows-beta/
+          if-no-files-found: error
+
+  smoke:
+    name: Windows x64 ${{ matrix.stage }} install
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: ${{ fromJSON(vars.PROMETHEIA_WINDOWS_BASELINE_URL != '' && '["fresh","upgrade"]' || '["fresh"]') }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12.12'
+          architecture: x64
+      - name: Download the exact candidate build
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/windows-beta
+      - name: Download the pinned Windows 0.5.0 baseline
+        if: matrix.stage == 'upgrade'
+        run: |
+          $directory = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP windows-baseline)
+          $installer = Join-Path $directory.FullName $env:BASELINE_INSTALLER
+          curl.exe --fail --silent --show-error --location --retry 3 `
+            --proto '=https' --proto-redir '=https' --output $installer -- $env:BASELINE_OVERRIDE_URL
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the configured Windows baseline.' }
+          $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+          if ($hash -ne $env:BASELINE_OVERRIDE_SHA256) { throw 'Windows baseline checksum mismatch.' }
+          Set-Content -LiteralPath "$installer.sha256" -Value "$hash  $env:BASELINE_INSTALLER" -Encoding ascii
+      - name: Verify the installed application and PDF source links
+        env:
+          TEST_STAGE: ${{ matrix.stage }}
+          INSTALLER_SHA256: ${{ needs.build.outputs.installer_sha256 }}
+        run: |
+          $verifier = 'tooling/smoke-desktop-candidate.py'
+          $location = Join-Path $env:RUNNER_TEMP PrometheiaCandidate
+          $app = Join-Path $location prometheia.exe
+          $helper = Join-Path $location prometheia-rclone.exe
+
+          function Confirm-Package([string] $Directory) {
+            $package = python $verifier verify-package $Directory exe
+            if ($LASTEXITCODE -ne 0) { throw "Could not verify the package in $Directory." }
+            return $package
+          }
+
+          function Install-Prometheia([string] $Package) {
+            # NSIS expects /D last, with the destination supplied without quotes.
+            $installer = Start-Process -FilePath $Package -ArgumentList "/S /D=$location" -Wait -PassThru
+            if ($installer.ExitCode -ne 0) { throw "NSIS exited with code $($installer.ExitCode)." }
+            python $verifier verify-windows-x64 $app $helper
+            if ($LASTEXITCODE -ne 0) { throw 'Expected the installed app and rclone helper to be x64.' }
+          }
+
+          $directory = Join-Path $env:RUNNER_TEMP windows-beta
+          $candidate = Confirm-Package $directory
+          $source = (Get-Content -Raw -LiteralPath (Join-Path $directory source-commit.txt)).Trim()
+          if ($source -ne $env:GITHUB_SHA) { throw 'Candidate source commit differs from this run.' }
+          if ((Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash -ne $env:INSTALLER_SHA256) {
+            throw 'The candidate installer differs from the build job output.'
+          }
+
+          if ($env:TEST_STAGE -eq 'upgrade') {
+            $baseline = Confirm-Package (Join-Path $env:RUNNER_TEMP windows-baseline)
+            if ((Split-Path -Leaf $baseline) -ne $env:BASELINE_INSTALLER) { throw 'Unexpected baseline installer.' }
+            Install-Prometheia $baseline
+            $baselineAppHash = (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash
+            python $verifier launch $app baseline
+            if ($LASTEXITCODE -ne 0) { throw 'The 0.5.0 baseline library failed verification.' }
+          }
+
+          Install-Prometheia $candidate
+          if ($env:TEST_STAGE -eq 'upgrade' -and (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash -eq $baselineAppHash) {
+            throw 'The installer did not replace the baseline executable.'
+          }
+          & $helper version
+          if ($LASTEXITCODE -ne 0) { throw 'The installed rclone helper could not run.' }
+          python $verifier launch $app $env:TEST_STAGE --check-source-links
+          if ($LASTEXITCODE -ne 0) { throw "The $env:TEST_STAGE library or source links failed verification." }
+
+  verified:
+    name: Collect verified Windows beta
+    needs: [build, smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      signpath_artifact_id: ${{ steps.signpath_input.outputs.artifact-id }}
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: windows-beta
+      - name: Record Windows installation verification
+        working-directory: windows-beta
+        env:
+          INSTALLER_SHA256: ${{ needs.build.outputs.installer_sha256 }}
+        run: |
+          sha256sum --strict -c -- *.exe.sha256
+          installer=(*.exe)
+          [[ ${#installer[@]} -eq 1 && -f "${installer[0]}" ]]
+          printf '%s  %s\n' "$INSTALLER_SHA256" "${installer[0]}" | sha256sum --strict -c
+          [[ "$(tr -d '\r' < source-commit.txt)" == "$GITHUB_SHA" ]]
+          {
+            printf 'source_commit=%s\n' "$GITHUB_SHA"
+            printf 'installer_sha256=%s\n' "$INSTALLER_SHA256"
+            printf 'runner=windows-2025\nfresh=passed\npdf_source_links=passed\n'
+            if [[ -n "$BASELINE_OVERRIDE_URL" ]]; then
+              printf 'upgrade_from_0.5.0=passed\nbaseline_installer_sha256=%s\n' "$BASELINE_OVERRIDE_SHA256"
+            else
+              printf 'upgrade_from_0.5.0=not_run\n'
+            fi
+            printf 'run=%s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+          } > smoke-results.txt
+      - name: Upload the verified unsigned beta
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: prometheia-windows-x64-unsigned-beta
+          path: windows-beta/
+          if-no-files-found: error
+
+      - name: Upload the tested installer for SignPath
+        if: github.event_name == 'workflow_dispatch' && inputs.sign_release && github.ref_protected && github.event.repository.private == false
+        id: signpath_input
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: prometheia-windows-x64-signpath-input
+          path: windows-beta/Prometheia_0.6.0_x64-setup.exe
+          if-no-files-found: error
+
+  signpath:
+    name: Optional SignPath release signing
+    if: github.event_name == 'workflow_dispatch' && inputs.sign_release && github.ref_protected && github.event.repository.private == false
+    needs: [build, smoke, verified]
+    uses: ./.github/workflows/signpath-submit.yml
+    with:
+      artifact_id: ${{ needs.verified.outputs.signpath_artifact_id }}
+      installer_sha256: ${{ needs.build.outputs.installer_sha256 }}

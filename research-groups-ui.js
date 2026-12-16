@@ -1,0 +1,129 @@
+import { icon } from './icons.js';
+import { button, escape, quiet, value } from './reading-ui.js';
+import { mountNetworkMap, networkMap } from './paper-graph-ui.js';
+
+const kinds = { topic: 'Topics', author: 'Authors', tag: 'Tags' };
+const descriptions = {
+  topic: 'Recurring phrases in paper titles and abstracts.',
+  author: 'Papers grouped by author name.',
+  tag: 'Papers grouped by library tag.',
+};
+const mapLimit = 12;
+const groupLimit = 25;
+
+const paperCount = group => `${group.paper_count.toLocaleString()} ${group.paper_count === 1 ? 'paper' : 'papers'}`;
+
+function groupLinks(groups) {
+  const membersByPaper = new Map();
+  const links = [];
+  const dense = groups.length > mapLimit;
+  for (const [to, group] of groups.entries()) {
+    const overlaps = new Map();
+    for (const id of new Set(group.example_paper_ids || [])) {
+      let members = membersByPaper.get(id);
+      if (!members) membersByPaper.set(id, members = []);
+      for (const from of members) overlaps.set(from, (overlaps.get(from) || 0) + 1);
+      if (members.length < (dense ? 4 : mapLimit)) members.push(to);
+    }
+    for (const [from, count] of overlaps) links.push({ from, to, count });
+  }
+  return links.sort((a, b) => b.count - a.count).slice(0, dense ? 80 : 18);
+}
+
+function visibleGroups(groups, showAll) {
+  return showAll ? groups : groups.slice(0, mapLimit);
+}
+
+function groupDetails(group, opening, neighbors, paperTitles) {
+  if (!group) return quiet('Select a group to see its papers and connections.');
+  const examples = group.example_paper_ids?.flatMap(id => paperTitles?.has(id) ? [{ id, title: paperTitles.get(id) }] : []) ?? [];
+  return `<div class="paper-map-description"><h2>${escape(group.label)}</h2><p>${paperCount(group)}</p>
+    ${neighbors.length ? `<p>Shares example papers with ${escape(neighbors.join(', '))}.</p>` : ''}</div>
+    ${button('group-open', 'View papers', 'arrow', 'primary small-button', `${value(group.key)} ${opening ? 'disabled' : ''}`)}
+    ${examples.length ? `<div class="map-examples"><h3>Example papers</h3><ul>${examples.map(paper => `<li>${button(
+      'group-paper', escape(paper.title), 'paper', 'map-example', value(paper.id))}</li>`).join('')}</ul></div>` : ''}`;
+}
+
+export function mountGroupMap(results, draft) {
+  const shown = visibleGroups(draft.groups, draft.showAll);
+  const links = groupLinks(shown);
+  mountNetworkMap(results, index => {
+    const group = shown[index - 1];
+    draft.selectedGroup = group?.key;
+    return describeGroup(shown, links, index - 1, draft.opening, draft.paperTitles);
+  }, {
+    revealDetails: !draft.paperTitles,
+    wheelZoom: true,
+    camera: draft.camera ??= {},
+  });
+}
+
+function describeGroup(groups, links, index, opening, paperTitles) {
+  const neighbors = links.flatMap(({ from, to }) => from === index ? [groups[to].label] :
+    to === index ? [groups[from].label] : []);
+  return groupDetails(groups[index], opening, neighbors, paperTitles);
+}
+
+export function researchGroupsForm(header, draft) {
+  return `${header}
+    <div class="research-group-controls">
+      <div class="research-group-kinds" role="group" aria-label="Group by">
+        ${Object.entries(kinds).map(([kind, label]) => button('group-kind', label, '', 'research-group-kind',
+          `${value(kind)} aria-pressed="${draft.kind === kind}"`)).join('')}
+      </div>
+      <label class="search">${icon('search')}<input id="research-group-query" type="search" maxlength="160"
+        aria-label="Find a group" placeholder="Find a group" value="${escape(draft.query)}"></label>
+    </div>
+    <div class="research-group-views">
+      ${button('group-show-all', 'Show all groups', '', 'research-group-kind', `aria-pressed="${Boolean(draft.showAll)}"`)}
+      <p class="muted">${descriptions[draft.kind]}</p>
+      <div class="research-group-kinds" role="group" aria-label="Group view">
+        ${[['map', 'Map', 'graph'], ['list', 'List', 'contents']].map(([key, title, glyph]) =>
+          button('group-view', title, glyph, 'research-group-kind', `${value(key)} aria-pressed="${draft.view === key}"`)).join('')}
+      </div>
+    </div>
+    <div class="research-group-results" aria-busy="${draft.loading || draft.opening}">${researchGroupResults(draft)}</div>`;
+}
+
+export function researchGroupResults({ groups, loading, error, query, opening, view, collection, collectionName, selectedGroup, paperTitles, showAll }) {
+  if (error) return `<p class="form-error" role="alert">${escape(error)}</p>
+    ${button('group-retry', 'Retry', '', 'secondary small-button')}`;
+  if (loading) return '<p class="muted" role="status">Finding groups…</p>';
+  if (!groups.length) {
+    return `<p class="muted" role="status">${query.trim() ? 'No groups match that name.' :
+      showAll ? 'No groups in this scope.' : 'No recurring groups yet. Show all groups to include groups with one paper.'}</p>`;
+  }
+  if (view === 'map') {
+    const shown = visibleGroups(groups, showAll);
+    const links = groupLinks(shown);
+    const largestGroup = Math.max(1, ...shown.map(group => group.paper_count));
+    const index = shown.findIndex(group => group.key === selectedGroup);
+    return `${networkMap({
+      seed: { title: collection ? collectionName : 'Library' },
+      neighbors: shown.map((group, rank) => ({
+        title: group.label, landmark: rank < 4, markerSize: paperTitles ? 14 + 19 * Math.sqrt(group.paper_count / largestGroup) : undefined,
+      })),
+      connected: () => true,
+      label: 'Research group map',
+      detailsLabel: 'Selected group',
+      initialDetails: describeGroup(shown, links, index, opening, paperTitles),
+      seedGlyph: 'library',
+      clustered: Boolean(paperTitles),
+      dense: showAll && shown.length > mapLimit,
+      active: index + 1,
+      links: links.map(({ from, to }) => [from + 1, to + 1]),
+      companion: `<section class="map-group-list" aria-label="Groups in this map">${groupList(groups.slice(0, 25), opening)}</section>`,
+    })}${shown.length < groups.length ? quiet(`Showing ${shown.length} groups. List shows up to ${groupLimit} matches.`) : ''}
+      ${quiet(`${shown.length.toLocaleString()} groups shown. Scroll to zoom, drag the background to pan, or use Fit to reset.`)}
+      ${links.length ? quiet('Dashed links show sampled overlaps between example papers.') : ''}`;
+  }
+  return `${groupList(groups, opening)}${!showAll && groups.length === groupLimit ? quiet(`Showing up to ${groupLimit} matches. Search by name to narrow the results.`) : ''}`;
+}
+
+function groupList(groups, opening, css = '') {
+  return `<ul class="${css}" aria-label="Research groups">${groups.map(group => `<li>
+    ${button('group-open',
+      `<strong>${escape(group.label)}</strong><small>${paperCount(group)}</small>${icon('right', 16)}`,
+      '', 'research-group-row', `${value(group.key)} ${opening ? 'disabled' : ''}`)}
+    </li>`).join('')}</ul>`;
+}

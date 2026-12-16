@@ -1,0 +1,122 @@
+name: Sign Windows installer with SignPath
+
+on:
+  workflow_call:
+    inputs:
+      artifact_id:
+        required: true
+        type: string
+      installer_sha256:
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  submit:
+    if: github.event_name == 'workflow_dispatch' && github.ref_protected && github.event.repository.private == false
+    runs-on: windows-2025
+    timeout-minutes: 55
+    environment: signpath-release
+    env:
+      INSTALLER: Prometheia_0.6.0_x64-setup.exe
+      UNSIGNED_SHA256: ${{ inputs.installer_sha256 }}
+      SIGNER_THUMBPRINT: ${{ vars.SIGNPATH_SIGNER_THUMBPRINT }}
+    steps:
+      - name: Check signing configuration
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_POLICY_SLUG: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          SIGNPATH_ARTIFACT_CONFIGURATION_SLUG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+        run: |
+          foreach ($setting in @('SIGNPATH_API_TOKEN', 'SIGNPATH_ORGANIZATION_ID', 'SIGNPATH_PROJECT_SLUG', 'SIGNPATH_POLICY_SLUG', 'SIGNPATH_ARTIFACT_CONFIGURATION_SLUG')) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($setting))) {
+              throw "Set $setting in the signpath-release environment after onboarding."
+            }
+          }
+          if ($env:SIGNER_THUMBPRINT -notmatch '^[0-9A-Fa-f]{40}$') {
+            throw 'Set SIGNPATH_SIGNER_THUMBPRINT to the approved SignPath certificate thumbprint.'
+          }
+
+      - name: Download the tested installer
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          artifact-ids: ${{ inputs.artifact_id }}
+          path: ${{ runner.temp }}/signpath-unsigned
+
+      - name: Verify the signing input
+        id: input
+        run: |
+          $directory = Join-Path $env:RUNNER_TEMP signpath-unsigned
+          $files = @(Get-ChildItem -LiteralPath $directory -Force)
+          if ($files.Count -ne 1 -or $files[0].Name -cne $env:INSTALLER -or $files[0].PSIsContainer) {
+            throw 'Expected the signing artifact to contain exactly the tested Prometheia installer.'
+          }
+          $installer = $files[0]
+          if ((Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash -ne $env:UNSIGNED_SHA256) {
+            throw 'The signing input differs from the installer that passed Windows QA.'
+          }
+          $metadata = $installer.VersionInfo
+          if ($metadata.ProductName -cne 'Prometheia' -or $metadata.ProductVersion -notmatch '^0\.6\.0(?:\.0)?$') {
+            throw 'The signing input has unexpected Prometheia product metadata.'
+          }
+          "product_version=$($metadata.ProductVersion)" >> $env:GITHUB_OUTPUT
+
+      - name: Submit for SignPath release approval
+        id: request
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ inputs.artifact_id }}
+          parameters: |
+            version: ${{ toJSON(steps.input.outputs.product_version) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: '2400'
+          output-artifact-directory: ${{ runner.temp }}/signpath-signed
+
+      - name: Verify the signed installer and record its SHA-256
+        env:
+          PRODUCT_VERSION: ${{ steps.input.outputs.product_version }}
+          SIGNING_REQUEST_ID: ${{ steps.request.outputs.signing-request-id }}
+        run: |
+          $directory = Join-Path $env:RUNNER_TEMP signpath-signed
+          $files = @(Get-ChildItem -LiteralPath $directory -Force)
+          if ($files.Count -ne 1 -or $files[0].Name -cne $env:INSTALLER -or $files[0].PSIsContainer) {
+            throw 'SignPath returned an unexpected artifact.'
+          }
+          $installer = $files[0]
+          $signature = Get-AuthenticodeSignature -LiteralPath $installer.FullName
+          if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode') {
+            throw "Expected a trusted embedded Authenticode signature. Found $($signature.Status)."
+          }
+          if ($signature.SignerCertificate.Thumbprint -ne $env:SIGNER_THUMBPRINT -or !$signature.TimeStamperCertificate) {
+            throw 'The installer requires the approved SignPath signer and a timestamp.'
+          }
+          if ($installer.VersionInfo.ProductName -cne 'Prometheia' -or $installer.VersionInfo.ProductVersion -cne $env:PRODUCT_VERSION) {
+            throw 'SignPath returned an installer with different product metadata.'
+          }
+          $signedHash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath "$($installer.FullName).sha256" -Value "$signedHash  $env:INSTALLER" -Encoding ascii
+          @{
+            source_commit = $env:GITHUB_SHA
+            unsigned_sha256 = $env:UNSIGNED_SHA256
+            sha256 = $signedHash
+            signer_thumbprint = $signature.SignerCertificate.Thumbprint
+            timestamped = $true
+            signpath_request_id = $env:SIGNING_REQUEST_ID
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory verification.json) -Encoding utf8
+
+      - name: Upload the signed installer for release QA
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: prometheia-windows-x64-signpath-candidate
+          path: ${{ runner.temp }}/signpath-signed/
+          if-no-files-found: error

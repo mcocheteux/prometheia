@@ -1,0 +1,75 @@
+@import "./fonts/dm-sans.css";
+
+:root {
+  color-scheme: light dark;
+  font: 14px/1.45 'DM Sans', system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--surface);
+  --ink: #141622;
+  --muted: #555d70;
+  --surface: #fff;
+  --inset: #f0f2f7;
+  --line: #e6e9f1;
+  --accent: #2448df;
+  --accent-hover: #1d38b4;
+  --focus-ring: #2448df;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #eff1fb;
+    --muted: #b6bed6;
+    --surface: #181c2b;
+    --inset: #22283b;
+    --line: #3a4159;
+    --accent: #4b63df;
+    --accent-hover: #404fd5;
+    --focus-ring: #9babff;
+  }
+}
+
+body { margin: 0; width: 350px; }
+header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 16px;
+  background: var(--inset);
+  font-weight: 700;
+}
+main { padding: 17px 16px 15px; }
+p, h1 { margin: 0; overflow-wrap: anywhere; }
+p:empty { display: none; }
+.publication { color: var(--muted); font-size: .82rem; margin-bottom: 5px; }
+h1 { font-size: 1.2rem; line-height: 1.25; letter-spacing: -.025em; }
+h1, .authors {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  -webkit-line-clamp: 4;
+}
+.authors { color: var(--muted); margin-top: 6px; -webkit-line-clamp: 2; }
+footer {
+  border-top: 1px solid var(--line);
+  margin-top: 15px;
+  padding-top: 12px;
+  text-align: center;
+}
+footer p { color: var(--muted); font-size: .83rem; margin-top: 7px; }
+.primary {
+  display: block;
+  padding: 9px 13px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 650;
+  text-decoration: none;
+}
+.primary:hover { background: var(--accent-hover); }
+:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+details { text-align: left; margin-top: 12px; border-top: 1px solid var(--line); padding-top: 9px; }
+summary { width: fit-content; color: var(--muted); font-size: .85rem; font-weight: 650; cursor: pointer; }
+.recovery-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
+.secondary { padding: 6px 9px; border: 0; border-radius: 7px; color: var(--ink); background: var(--inset); font: inherit; font-size: .85rem; text-decoration: none; cursor: pointer; }
+.secondary:hover { text-decoration: underline; }
+#manual-copy:not([hidden]) { display: grid; gap: 3px; margin-top: 8px; font-size: .83rem; }
+#capture-link { min-width: 0; color: var(--ink); background: var(--surface); padding: 6px; border: 1px solid var(--line); border-radius: 5px; }

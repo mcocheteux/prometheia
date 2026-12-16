@@ -1,0 +1,16 @@
+benchmark/target/
+*.sqlite
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
+.env
+.env.*
+!.env.example
+__pycache__/
+.impeccable/shots/
+/verification/
+
+node_modules/
+dist/
+target/
+src-tauri/gen/

@@ -1,0 +1,74 @@
+{
+  "timings_ms": {
+    "batch": [
+      23.58,
+      23.28,
+      22.92,
+      23.09,
+      34.02,
+      30.53,
+      25.46,
+      23.38,
+      23.33,
+      23.12,
+      28.4,
+      27.44,
+      23.13,
+      34.72,
+      23.8
+    ],
+    "separate": [
+      89.94,
+      82.55,
+      76.66,
+      86.67,
+      87.53,
+      109.12,
+      80.86,
+      91.17,
+      94.22,
+      92.29,
+      107.36,
+      91.38,
+      82.85,
+      112.75,
+      94.91
+    ]
+  },
+  "bibliography_ids": [
+    "paper0",
+    "paper130",
+    "paper10",
+    "paper100"
+  ],
+  "distinct_source_pages": 5,
+  "related_groups": [
+    {
+      "evidence_paper_ids": [
+        "paper0",
+        "paper10",
+        "paper100",
+        "paper130"
+      ],
+      "key": "adaptive photometry",
+      "kind": "topic",
+      "label": "adaptive photometry"
+    }
+  ],
+  "scope_indexed_pdfs": 26,
+  "passages_per_query": [
+    2,
+    3,
+    2,
+    3,
+    2,
+    0
+  ],
+  "host": "Linux-6.8.0-149-generic-x86_64-with-glibc2.36",
+  "binary_sha256": "6a358d798db87ead3a7e0c2acf2f42cd37c7c44a7133b5c4ec75b41aef1b67ac",
+  "trials": 15,
+  "medians_ms": {
+    "batch": 23.58,
+    "separate": 91.17
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "externalBin": ["target/cloud-tools/prometheia-rclone"],
+    "resources": {
+      "../LICENSE": "LICENSE",
+      "../COPYRIGHT": "COPYRIGHT",
+      "../THIRD_PARTY.md": "THIRD_PARTY.md",
+      "../extension/fonts/OFL-DM-Sans.txt": "OFL-DM-Sans.txt",
+      "../assets/OFL-DM-Serif-Text.txt": "OFL-DM-Serif-Text.txt",
+      "target/cloud-tools/rclone-README.txt": "rclone-README.txt"
+    }
+  }
+}

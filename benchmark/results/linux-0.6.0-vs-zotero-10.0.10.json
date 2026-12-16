@@ -1,0 +1,77 @@
+{
+  "release_source": "9db2ec3e4b184e7a064d3a22afc916dbfa82928d",
+  "platform": "Debian 12.14 x86-64, Intel Core i7-14650HX, software-rendered Xvfb 1360x900",
+  "zotero": "10.0.10 (20261204171223)",
+  "references": 10000,
+  "pdfs": 20,
+  "paired_trials": 2,
+  "title_search_samples_per_trial": 3,
+  "method": "Pre-existing identical fixture imports, copied to cold profiles before each trial. Application order alternated. Unpacked package launched using CPUs 0\u201311. Measure settled title results and first marked PDF rendering. Memory is process-tree proportional set size (MiB).",
+  "excluded_trial": "Third pair did not complete because the Zotero library-row detection timed out. No sample from that pair is included.",
+  "samples": {
+    "Zotero": {
+      "search": [
+        679.8,
+        692.5,
+        613.2,
+        618.1,
+        612.2,
+        683.7
+      ],
+      "reader": [
+        768.1,
+        762.3
+      ],
+      "library_pss_mib": [
+        446.83,
+        408.04
+      ],
+      "reader_pss_mib": [
+        545.85,
+        536.78
+      ]
+    },
+    "Prometheia": {
+      "search": [
+        48.3,
+        46.6,
+        44.6,
+        45.6,
+        45.6,
+        43.8
+      ],
+      "reader": [
+        151.4,
+        181.0
+      ],
+      "library_pss_mib": [
+        271.72,
+        270.16
+      ],
+      "reader_pss_mib": [
+        305.87,
+        304.58
+      ]
+    }
+  },
+  "medians": {
+    "Zotero": {
+      "search": 648.95,
+      "reader": 765.2,
+      "library_pss_mib": 427.435,
+      "reader_pss_mib": 541.315
+    },
+    "Prometheia": {
+      "search": 45.6,
+      "reader": 166.2,
+      "library_pss_mib": 270.94000000000005,
+      "reader_pss_mib": 305.225
+    }
+  },
+  "reductions_percent": {
+    "search": 93.0,
+    "reader": 78.3,
+    "library_pss_mib": 36.6,
+    "reader_pss_mib": 43.6
+  }
+}
