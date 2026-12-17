@@ -1,7 +1,7 @@
 <div align="center">
   <img src="src-tauri/icons/icon.png" width="72" height="72" alt="">
   <h1>Prometheia</h1>
-  <p><strong>Find the passage. Cite the page.</strong></p>
+  <p><strong>A faster home for your research papers</strong></p>
   <p>A fast, local-first reference manager <strong>built in Rust</strong>. Bring your Zotero library, give Codex or Claude access to selected papers through MCP, and sync with storage you already use.</p>
   <p><a href="docs/DEVELOPMENT.md"><strong>Build Prometheia</strong></a> · <a href="#move-from-zotero">Move from Zotero</a> · <a href="docs/USER_GUIDE.md#give-codex-or-claude-access">Connect an agent</a> · <a href="https://mattiko.com/prometheia/">Product page</a></p>
   <p>macOS and Linux · Windows open beta · GNU AGPLv3</p>
@@ -12,6 +12,8 @@
 - **[Sync with your own storage](#sync-with-storage-you-already-use).** Set up Dropbox, OneDrive, WebDAV, or a synced folder in the app. Google Drive works with a desktop OAuth client you provide.
 
 ![Library with a reading shortcut, folders, and the selected paper's PDF preview](docs/images/library.webp)
+
+**Find the passage. Cite the page.**
 
 <details>
 <summary><strong>Watch the workflow in 12 seconds</strong></summary>
