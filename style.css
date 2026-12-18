@@ -669,6 +669,11 @@ kbd {
 .citation-batch-progress { display: grid; gap: 7px; margin-block: 12px; }
 .citation-batch-progress progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .citation-batch-progress [role="status"] { color: var(--muted); font-variant-numeric: tabular-nums; }
+.arxiv-batch-failures { font-size: .85rem; }
+.arxiv-batch-failures summary { cursor: pointer; color: var(--muted); }
+.arxiv-batch-failures ul { display: grid; gap: 10px; padding-inline-start: 18px; max-height: 200px; overflow-y: auto; }
+.arxiv-batch-failures small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+
 .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 11px; }
 .tags span { background: var(--inset); border-radius: 7px; font-size: .73rem; color: var(--muted); padding: 4px 7px; }
 .annotation-preview h3 span { color: var(--muted); margin-left: 4px; }
