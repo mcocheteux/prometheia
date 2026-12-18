@@ -1926,3 +1926,15 @@ button.contents-section:hover { background: var(--tint); }
 @media (max-width: 520px) {
   .map-groups.map-dense.map-has-selection:not(.map-labels-visible) .paper-map-node:not([aria-pressed="true"]):not(:hover):not(:focus-visible) .paper-map-label { visibility: hidden; }
 }
+
+/* Dense maps keep the canvas bounded by the viewport, even at high zoom. */
+.map-canvas { display: block; position: sticky; top: 0; left: 0; touch-action: none; }
+.map-canvas-viewport { scrollbar-width: none; }
+.map-canvas-viewport::-webkit-scrollbar { display: none; }
+.map-list-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 6px; color: var(--muted); font-size: .78rem; }
+.map-list-pager .icon-button { min-width: 32px; min-height: 32px; }
+.map-full-list-pager { justify-content: center; gap: 18px; padding: 12px 0; }
+@media (max-width: 1049px) {
+  .dense-map-side .map-group-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); padding-top: 10px; }
+  .dense-map-side .map-group-list ul { max-height: 220px; overflow-y: auto; }
+}

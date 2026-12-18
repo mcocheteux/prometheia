@@ -1,5 +1,6 @@
 import { icon } from './icons.js';
 import { button, escape, quiet, value } from './reading-ui.js';
+import { canvasMapThreshold } from './dense-map.js';
 
 const groupNames = { author: 'Author names', tag: 'Tags', topic: 'Topics' };
 
@@ -135,14 +136,23 @@ export function groupMapPositions(count, links) {
     }
   };
   place(components, 9, 10, 82, 77, count);
+  if (count > canvasMapThreshold) {
+    // Map the rectangular packing into an oval, preserving local neighborhoods.
+    for (const point of positions) {
+      const x = (point.x - 50) / 41;
+      const y = (point.y - 48.5) / 38.5;
+      point.x = 50 + 41 * x * Math.sqrt(1 - y * y / 2);
+      point.y = 48.5 + 38.5 * y * Math.sqrt(1 - x * x / 2);
+    }
+  }
   return positions;
 }
 
 export function networkMap({ seed, neighbors, connected, label, detailsLabel, initialDetails, seedGlyph,
-  active = 0, links = [], dense = false, companion = '' }) {
+  active = 0, links = [], dense = false, companion = '', canvas = false }) {
   const groupMap = !seed;
-  const positions = groupMap ? groupMapPositions(neighbors.length, links) : [];
-  const memberNodes = neighbors.map((paper, index) => {
+  const positions = groupMap && !canvas ? groupMapPositions(neighbors.length, links) : [];
+  const memberNodes = (canvas ? [] : neighbors).map((paper, index) => {
     if (groupMap) return { paper, ...positions[index] };
     const angle = -Math.PI / 2 + 2 * Math.PI * index / neighbors.length;
     const radius = 0.88 + 0.12 * Math.cos(index * 2.4);
@@ -151,20 +161,21 @@ export function networkMap({ seed, neighbors, connected, label, detailsLabel, in
   const nodes = groupMap ? memberNodes : [{ paper: seed, x: 50, y: 47, anchor: true }, ...memberNodes];
   const lines = groupMap ? '' : memberNodes.map(({ paper, x, y }, index) => connected(paper)
     ? `<line class="${active === index + 1 ? 'map-edge-active' : ''}" data-map-edge="${index + 1}" x1="50%" y1="47%" x2="${x}%" y2="${y}%"/>` : '').join('');
-  const activeNeighbors = new Set(links.flatMap(([from, to]) => active === from ? [to] : active === to ? [from] : []));
-  const crossLinks = links.map(([from, to, weight]) => `<line class="map-cross-link${active === from || active === to ? ' map-edge-active' : ''}" data-map-from="${from}" data-map-to="${to}"
+  const activeNeighbors = new Set((canvas ? [] : links).flatMap(([from, to]) => active === from ? [to] : active === to ? [from] : []));
+  const crossLinks = (canvas ? [] : links).map(([from, to, weight]) => `<line class="map-cross-link${active === from || active === to ? ' map-edge-active' : ''}" data-map-from="${from}" data-map-to="${to}"
     style="--map-edge-weight:${weight || 1}" x1="${nodes[from].x}%" y1="${nodes[from].y}%" x2="${nodes[to].x}%" y2="${nodes[to].y}%"/>`).join('');
   return `<div class="paper-map">
-    <div class="paper-map-viewport${dense ? ' map-dense' : ''}${groupMap ? ' map-groups' : ''}${active >= (groupMap ? 0 : 1) ? ' map-has-selection' : ''}" tabindex="0" role="region" aria-label="${escape(label)}"
+    <div class="paper-map-viewport${dense ? ' map-dense' : ''}${groupMap ? ' map-groups' : ''}${canvas ? ' map-canvas-viewport' : ''}${active >= (groupMap ? 0 : 1) ? ' map-has-selection' : ''}" tabindex="0" role="region" aria-label="${escape(label)}"
       aria-keyshortcuts="+ - 0">
       <div class="paper-map-plane">
-        <svg class="paper-map-edges" aria-hidden="true">${crossLinks}${lines}</svg>
+        ${canvas ? '<canvas class="map-canvas" aria-hidden="true"></canvas>' :
+        `<svg class="paper-map-edges" aria-hidden="true">${crossLinks}${lines}</svg>
         ${nodes.map(({ paper, x, y, anchor }, index) => `<button type="button" class="paper-map-node${paper.landmark ? ' map-landmark' : ''}${activeNeighbors.has(index) ? ' map-neighbor' : ''}"
           data-map-node="${index}"${anchor ? ' data-map-anchor' : ''} style="left:${x}%;top:${y}%"
           aria-pressed="${index === active}" aria-label="${escape(paper.title)}" title="${escape(paper.title)}">
           <span class="paper-map-marker" ${paper.markerSize ? `style="--marker-size:${paper.markerSize}px"` : ''}>${anchor ? icon(seedGlyph, 16) : ''}</span>
           <span class="paper-map-label" aria-hidden="true">${escape(paper.title)}</span>
-        </button>`).join('')}
+        </button>`).join('')}`}
       </div>
     </div>
     <div class="paper-map-zoom" role="group" aria-label="Map zoom">
@@ -176,7 +187,7 @@ export function networkMap({ seed, neighbors, connected, label, detailsLabel, in
       <button type="button" class="secondary small-button" data-map-zoom="fit" aria-label="Fit map">Fit</button>
     </div>
   </div>
-  ${companion ? '<div class="paper-map-side">' : ''}
+  ${companion ? `<div class="paper-map-side${canvas ? ' dense-map-side' : ''}">` : ''}
   <section class="paper-map-details" aria-label="${escape(detailsLabel)}" aria-live="polite">
     ${initialDetails}
   </section>
