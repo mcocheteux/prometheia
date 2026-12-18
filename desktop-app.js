@@ -1,3 +1,4 @@
+import { paneDivider, mountPaneSizing } from './workspace-panels.js';
 import { keyboardShortcuts } from './keyboard-shortcuts.js';
 import { icon } from './icons.js';
 import { appearance, appearanceOptions, setAppearance } from './appearance.js';
@@ -22,6 +23,7 @@ import { authors, createReferenceView, hasMissingPdf, journal, loadRecentPapers,
 import { escape, button, value, quiet, importedNotes, noteBody, annotationsPanel, readerAnnotations, readerTabs, readerPageStatus, readerView, searchStatus, readerZoomLevels, adjacentReaderZoom, readerContents } from './reading-ui.js';
 
 const root = document.querySelector('#app');
+const refreshPaneDividers = mountPaneSizing(root);
 const dialog = document.querySelector('#import-dialog');
 const form = document.querySelector('#import-form');
 const toast = document.querySelector('#toast');
@@ -225,7 +227,7 @@ function sidebar(collections) {
     visibleBranches.set(item.id, visible && expandedCollections.has(item.id));
     return visible;
   });
-  return `<aside class="sidebar research-sidebar" aria-label="Library navigation">
+  return `<aside id="library-navigation" class="sidebar research-sidebar" aria-label="Library navigation">
     <div class="sidebar-sections">
       <nav class="nav-section" aria-label="Workspace">${views.map(([id,name,glyph]) => nav(id,name,glyph)).join('')}</nav>
       <div class="collection-heading"><h2 class="nav-caption" id="collections-caption">Folders</h2>${newCollection}</div>
@@ -300,9 +302,9 @@ function inspector(item) {
   const byId = new Map(state.library.collections.map(folder => [folder.id, folder]));
   const folders = item.collections.map(id => ({ id, path: folderPath(id, byId) })).filter(row => row.path.length);
   return `${panel}
-    <div class="inspector-titlebar"><h2 tabindex="-1">${title}</h2><div class="details-actions">${button('star', icon('star', 19), '', `icon-button ${item.starred ? 'starred' : ''}`,
+    <div class="inspector-titlebar"><div class="details-actions">${button('star', icon('star', 19), '', `icon-button ${item.starred ? 'starred' : ''}`,
       `aria-label="Star reference" aria-pressed="${item.starred}"`)}${button('toggle-inspector', '', 'close', 'icon-button details-close',
-      'aria-label="Close reference details" title="Close reference details"')}</div></div>
+      'aria-label="Close reference details" title="Close reference details"')}</div><h2 tabindex="-1">${title}</h2></div>
     <p class="detail-author">${escape(authors(item))}</p>
     ${item.fields.DOI?.trim() ? '<div class="publication-notices" data-publication-notices aria-live="polite"></div>' : ''}
     ${file ? `<button type="button" class="inspector-preview" data-pdf-preview data-desktop="open-file"
@@ -330,13 +332,13 @@ function inspector(item) {
         <p class="citation-provenance" data-citation-status></p>
       </div>
     </div>` : ''}
-    ${item.fields.abstractNote ? `<div class="detail-section"><h3>Abstract</h3>${quiet(item.fields.abstractNote)}</div>` : ''}
-    <div class="detail-section"><div class="section-actions"><h3>Folders</h3>
+    <div class="detail-section inspector-folders"><div class="section-actions"><h3>Folders</h3>
       ${button('file-reference', 'File paper', 'folder', 'secondary small-button', value(item.id))}</div>
       ${folders.length ? `<ul class="reference-folders">${folders.map(({id, path}) => `<li>${button('folder-reference',
-        escape(path.map(row => row.name).join(' / ')), '', 'folder-path-link', value(id))}</li>`).join('')}</ul>`
+        escape(path.map(row => row.name).join(' / ')), 'folder', 'folder-path-link', value(id))}</li>`).join('')}</ul>`
         : quiet('This paper has no folder.')}</div>
     ${item.tags.length ? `<div class="tags">${item.tags.map(tag => `<span>${escape(tag)}</span>`).join('')}</div>` : ''}
+    ${item.fields.abstractNote ? `<div class="detail-section"><h3>Abstract</h3>${quiet(item.fields.abstractNote)}</div>` : ''}
     ${attachmentList(item)}${importedNotes(item.notes, available, state.library.noteBodiesDeferred)}${annotationsPanel(item.annotations, available)}
   </aside>`;
 }
@@ -354,7 +356,7 @@ function libraryView() {
       `<div class="research-page-heading"><h1 tabindex="-1">Research map</h1>
         ${collectionScope('map-scope', state.library.collections, draft.collection)}</div>`, draft)
       : libraryStats(state.library, state.statsScope, state.statsTopics);
-    return `<div class="shell research-shell">${sidebar(collections)}<main class="workspace">
+    return `<div class="shell research-shell">${sidebar(collections)}${paneDivider('navigation')}<main class="workspace">
       ${readerTabs(state.tabs, null)}<div class="workspace-content research-workspace ${map ? 'research-map-page' : 'library-stats-page'}">${body}</div>
     </main></div>`;
   }
@@ -369,14 +371,14 @@ function libraryView() {
   if (special) {
     const content = pdf ? pdfResults(state, saved, collections) : state.filter === 'duplicates' ? duplicatesView(duplicatePairs(state.library.references)) :
       projectsView(state, attachment => owner(attachment)?.title || 'Source PDF', bibliography.status());
-    return `<div class="shell research-shell">${sidebar(collections)}<main class="workspace">${pdf ? top : ''}
+    return `<div class="shell research-shell">${sidebar(collections)}${paneDivider('navigation')}<main class="workspace">${pdf ? top : ''}
       ${readerTabs(state.tabs, null)}<div class="workspace-content research-content">${content}</div></main></div>`;
   }
-  return `<div class="shell desktop-library${desktopInspectorOpen ? '' : ' details-collapsed'}">${sidebar(collections)}
+  return `<div class="shell desktop-library${desktopInspectorOpen ? '' : ' details-collapsed'}">${sidebar(collections)}${paneDivider('navigation')}
     <main class="workspace">${top}
       ${readerTabs(state.tabs, null)}
       <div class="workspace-content">${referenceList(heading, items, saved)}</div></main>
-      ${inspector(items.some(item => item.id === state.selected) ? current() : undefined)}
+      ${paneDivider('details')}${inspector(items.some(item => item.id === state.selected) ? current() : undefined)}
     </div>`;
 }
 
@@ -611,6 +613,7 @@ function render(focus, { preservePosition = true, revealMatch = true } = {}) {
   const previousFolders = root.querySelector('.sidebar-folder-scroll');
   if (previousFolders?.clientHeight) folderScroll = previousFolders.scrollTop;
   root.innerHTML = reader ? readerView(reader, state.tabs, state.library.noteBodiesDeferred, annotationsOpen) : libraryView();
+  requestAnimationFrame(refreshPaneDividers);
   if (!reader && state.filter === 'research-map') mountGroupMap(root.querySelector('.research-group-results'), state.groupDraft);
   const folders = root.querySelector('.sidebar-folder-scroll');
   if (folders?.clientHeight) folders.scrollTop = folderScroll;

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-18T13:30:56.593613+00:00",
+  "generatedAt": "2026-12-18T13:42:30.407306+00:00",
   "title": "Design System: Prometheia",
   "extensions": {
     "colorMeta": {
@@ -503,7 +503,7 @@
     "dos": [
       "Do use semantic CSS variables in style.css for every theme-aware surface, text color, focus ring, state, and graph color.",
       "Do use the shared button, search, navigation, field, dialog, and list patterns before introducing a component variant.",
-      "Do keep the Library sidebar anchored around primary destinations, with the folder tree independently scrollable and Settings at the bottom.",
+      "Do keep the Library sidebar anchored around primary destinations, with the folder tree independently scrollable and Settings at the bottom. Let desktop users resize both panes without crowding the list.",
       "Do let the document title and physical PDF page lead the reader, and reserve warm annotation colors for excerpts and highlights.",
       "Do use the Continue reading sunburst and tilted PDF preview as the signature reading feature across all themes.",
       "Do keep dense map nodes on a viewport-sized canvas and defer labels until selection or zoom; preserve the list and search paths.",

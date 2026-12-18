@@ -1162,6 +1162,53 @@ def check_desktop_inspector_preference(browser, url):
     page.close()
 
 
+def check_adjustable_sidebars(browser, url):
+    page = browser.new_page(viewport={"width": 1440, "height": 800})
+    page.add_init_script(FIXTURE)
+    page.goto(url)
+    nav = page.get_by_role("complementary", name="Library navigation")
+    details = page.get_by_role("complementary", name="Reference details")
+    left = page.get_by_role("separator", name="Resize folder navigation")
+    right = page.get_by_role("separator", name="Resize reference details")
+    expect(left).to_be_visible()
+    expect(right).to_be_visible()
+    original_left = nav.bounding_box()["width"]
+    original_right = details.bounding_box()["width"]
+    handle = left.bounding_box()
+    page.mouse.move(handle["x"] + handle["width"] / 2, 220)
+    page.mouse.down()
+    page.mouse.move(handle["x"] + handle["width"] / 2 + 74, 220, steps=8)
+    page.mouse.up()
+    assert nav.bounding_box()["width"] > original_left + 60
+    right.focus()
+    right.press("ArrowLeft")
+    assert details.bounding_box()["width"] > original_right
+    adjusted_left = nav.bounding_box()["width"]
+    adjusted_right = details.bounding_box()["width"]
+    page.reload()
+    assert nav.bounding_box()["width"] == adjusted_left
+    assert details.bounding_box()["width"] == adjusted_right
+    page.get_by_role("button", name="Reference details", exact=True).click()
+    expect(right).to_be_hidden()
+    page.get_by_role("button", name="Reference details", exact=True).click()
+    expect(right).to_be_visible()
+    assert details.bounding_box()["width"] == adjusted_right
+    page.get_by_role("button", name="Research map", exact=True).click()
+    expect(left).to_be_visible()
+    assert nav.bounding_box()["width"] == adjusted_left
+    expect(right).to_have_count(0)
+    page.get_by_role("button", name="Library", exact=True).click()
+    left.dblclick(position={"x":4,"y":180})
+    right.dblclick(position={"x":4,"y":180})
+    assert nav.bounding_box()["width"] == original_left
+    assert details.bounding_box()["width"] == original_right
+    page.set_viewport_size({"width": 640, "height": 800})
+    expect(left).to_be_hidden()
+    expect(right).to_be_hidden()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.close()
+
+
 def check_persistent_citation_key(browser, url):
     page = browser.new_page(viewport={"width": 1180, "height": 780})
     page.add_init_script(FIXTURE + """
@@ -2159,6 +2206,8 @@ def main():
         print("Continue reading previews passed the saved page, fallback, and shared thumbnail checks")
         check_compact_library(browser, url)
         check_desktop_inspector_preference(browser, url)
+        check_adjustable_sidebars(browser, url)
+        print("Sidebar resizing, keyboard sizing, persisted widths and compact layout passed")
         print("Desktop inspector collapse, persistent preference and consolidated actions passed")
         print("Compact library passed visible rows, partial attachments, and details drawer keyboard navigation")
         check_persistent_citation_key(browser, url)
