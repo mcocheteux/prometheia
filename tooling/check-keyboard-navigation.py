@@ -919,6 +919,8 @@ def check_dense_group_map(browser, url, width):
     page.get_by_role("button", name="Next groups", exact=True).click()
     page.get_by_role("list", name="Map groups").get_by_role("button", name="Topic 51 1", exact=True).click()
     expect(page.get_by_role("region", name="Selected group")).to_contain_text("Topic 51")
+    graph.focus()
+    expect(graph).to_be_focused()
     graph.press('Shift+F10')
     expect(page.get_by_role('menu', name='Group actions').get_by_role('menuitem', name='Explore connections')).to_be_visible()
     page.keyboard.press('Escape')

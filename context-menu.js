@@ -79,9 +79,10 @@ export function contextMenu(onError) {
   document.addEventListener('focusin', event => {
     if (!menu.hidden && !menu.contains(event.target)) close();
   });
-  document.addEventListener('scroll', event => {
+  // Map selection can schedule its own scroll after opening a menu. Only user scrolling should dismiss it.
+  document.addEventListener('wheel', event => {
     if (!menu.contains(event.target)) close();
-  }, true);
+  }, { capture: true, passive: true });
   window.addEventListener('resize', () => close());
   window.addEventListener('blur', () => close());
   return { open, close };
