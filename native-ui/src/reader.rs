@@ -3,8 +3,8 @@ use prometheia_library::Library;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    process::Command,
-    sync::Arc,
+    process::{Command, Stdio},
+    sync::{Arc, LazyLock},
 };
 
 #[derive(Clone)]
@@ -58,6 +58,7 @@ impl ReaderInfo {
     ) -> Result<Self, String> {
         let (_, path) = library.pdf_source(attachment).map_err(|e| e.to_string())?;
         let info = Command::new("pdfinfo")
+            .env("LC_ALL", "C")
             .arg(&path)
             .output()
             .map_err(|e| e.to_string())?;
@@ -105,6 +106,18 @@ pub fn render_thumbnail(path: &Path, page: usize) -> Result<PageImage, String> {
 }
 fn render(path: &Path, page: usize, scale: &str, text: bool) -> Result<PageImage, String> {
     let page_string = page.to_string();
+    let extract = text
+        .then(|| {
+            Command::new("pdftotext")
+                .args(["-bbox", "-f", &page_string, "-l", &page_string])
+                .arg(path)
+                .arg("-")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .ok()
+        })
+        .flatten();
     let result = Command::new("pdftocairo")
         .args([
             "-png",
@@ -118,8 +131,9 @@ fn render(path: &Path, page: usize, scale: &str, text: bool) -> Result<PageImage
         ])
         .arg(path)
         .arg("-")
-        .output()
-        .map_err(|e| e.to_string())?;
+        .output();
+    let extracted = extract.and_then(|child| child.wait_with_output().ok());
+    let result = result.map_err(|e| e.to_string())?;
     if !result.status.success() || result.stdout.len() < 24 {
         return Err("This PDF page could not be rendered.".into());
     }
@@ -127,14 +141,9 @@ fn render(path: &Path, page: usize, scale: &str, text: bool) -> Result<PageImage
     let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap()) as f32;
     let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap()) as f32;
     let (pdf_width, pdf_height, words) = if text {
-        Command::new("pdftotext")
-            .args(["-bbox", "-f", &page_string, "-l", &page_string])
-            .arg(path)
-            .arg("-")
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| parse_words(&String::from_utf8_lossy(&o.stdout)))
+        extracted
+            .filter(|output| output.status.success())
+            .map(|output| parse_words(&String::from_utf8_lossy(&output.stdout)))
             .unwrap_or((612., 792., vec![]))
     } else {
         (612., 792., vec![])
@@ -149,17 +158,20 @@ fn render(path: &Path, page: usize, scale: &str, text: bool) -> Result<PageImage
     })
 }
 fn parse_words(document: &str) -> (f64, f64, Vec<Word>) {
-    let page = regex::Regex::new(r#"<page width="([0-9.]+)" height="([0-9.]+)""#).unwrap();
-    let Some(bounds) = page.captures(document) else {
+    static PAGE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"<page width="([0-9.]+)" height="([0-9.]+)""#).unwrap()
+    });
+    let Some(bounds) = PAGE.captures(document) else {
         return (612., 792., vec![]);
     };
     let width = bounds[1].parse::<f64>().unwrap_or(612.);
     let height = bounds[2].parse::<f64>().unwrap_or(792.);
-    let pattern = regex::Regex::new(
+    static WORD: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
         r#"<word xMin="([0-9.]+)" yMin="([0-9.]+)" xMax="([0-9.]+)" yMax="([0-9.]+)">(.*?)</word>"#,
-    )
-    .unwrap();
-    let words = pattern
+    ).unwrap()
+    });
+    let words = WORD
         .captures_iter(document)
         .filter_map(|m| {
             let rect = [

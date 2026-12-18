@@ -72,8 +72,13 @@ enum FormKind {
     Project(Option<i64>),
     DeleteProject(i64),
     SavedSearch,
+    JumpPage,
     Citation(Vec<String>),
     Import(PathBuf),
+    Bibliography(
+        Arc<Vec<prometheia_library::BibliographyReference>>,
+        Option<String>,
+    ),
     AgentAccess,
     Cloud,
     CloudQuestion,
@@ -112,12 +117,13 @@ struct MapNode {
 }
 #[derive(Default)]
 struct MapData {
-    nodes: Vec<MapNode>,
-    edges: Vec<(usize, usize)>,
+    nodes: Arc<Vec<MapNode>>,
+    edges: Arc<Vec<(usize, usize)>>,
     selected: Option<usize>,
     zoom: f32,
     pan: (f32, f32),
     kind: String,
+    message: Option<String>,
 }
 #[derive(Clone)]
 struct Preferences {
@@ -155,6 +161,8 @@ pub struct Workspace {
     catalog: Snapshot,
     research: Research,
     searchable: Vec<String>,
+    sorted_references: Vec<usize>,
+    indexed_sort: Option<Sort>,
     visible: Vec<usize>,
     search: Entity<TextInput>,
     query: String,
@@ -192,6 +200,7 @@ pub struct Workspace {
     page_bounds: Rc<RefCell<BTreeMap<usize, Bounds<Pixels>>>>,
     pdf_drag: Option<(usize, f32, f32)>,
     map: MapData,
+    map_revision: u64,
     map_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     map_drag: Option<(f32, f32)>,
     project: Option<i64>,
@@ -234,6 +243,8 @@ impl Workspace {
             catalog,
             research,
             searchable: vec![],
+            sorted_references: vec![],
+            indexed_sort: None,
             visible: vec![],
             search,
             query: String::new(),
@@ -275,6 +286,7 @@ impl Workspace {
                 kind: "Papers".into(),
                 ..Default::default()
             },
+            map_revision: 0,
             map_bounds: Rc::new(RefCell::new(None)),
             map_drag: None,
             project: None,
@@ -319,6 +331,7 @@ impl Workspace {
         }
     }
     fn index(&mut self) {
+        self.indexed_sort = None;
         self.searchable = self
             .catalog
             .references
@@ -360,12 +373,35 @@ impl Workspace {
                 .map(|p| self.research.merged.get(&p.id).unwrap_or(&p.id).clone())
                 .collect()
         });
+        let papers = &self.catalog.references;
+        if self.indexed_sort != Some(self.sort) {
+            let titles: Vec<_> = papers
+                .iter()
+                .map(|paper| paper.title.to_lowercase())
+                .collect();
+            let dates: Vec<_> = papers.iter().map(year).collect();
+            let files: Vec<_> = papers.iter().map(has_pdf).collect();
+            self.sorted_references = (0..papers.len()).collect();
+            self.sorted_references.sort_by(|&a, &b| {
+                let title = || titles[a].cmp(&titles[b]);
+                let primary = match self.sort {
+                    Sort::TitleAscending => title(),
+                    Sort::TitleDescending => title().reverse(),
+                    Sort::YearDescending => dates[b].cmp(&dates[a]),
+                    Sort::YearAscending => dates[a].cmp(&dates[b]),
+                    Sort::FileDescending => files[b].cmp(&files[a]),
+                    Sort::FileAscending => files[a].cmp(&files[b]),
+                };
+                primary.then_with(title)
+            });
+            self.indexed_sort = Some(self.sort);
+        }
         self.visible = self
-            .catalog
-            .references
+            .sorted_references
             .iter()
-            .enumerate()
-            .filter(|(index, p)| {
+            .copied()
+            .filter(|&index| {
+                let p = &papers[index];
                 !self.research.merged.contains_key(&p.id)
                     && folder_members
                         .as_ref()
@@ -385,30 +421,9 @@ impl Workspace {
                     }
                     && words
                         .iter()
-                        .all(|word| self.searchable[*index].contains(word))
+                        .all(|word| self.searchable[index].contains(word))
             })
-            .map(|(i, _)| i)
             .collect();
-        let papers = &self.catalog.references;
-        let title = |a: usize, b: usize| {
-            papers[a]
-                .title
-                .to_lowercase()
-                .cmp(&papers[b].title.to_lowercase())
-        };
-        self.visible.sort_by(|&a, &b| {
-            let pa = &papers[a];
-            let pb = &papers[b];
-            let sort = match self.sort {
-                Sort::TitleAscending => title(a, b),
-                Sort::TitleDescending => title(b, a),
-                Sort::YearDescending => year(pb).cmp(&year(pa)),
-                Sort::YearAscending => year(pa).cmp(&year(pb)),
-                Sort::FileDescending => has_pdf(pb).cmp(&has_pdf(pa)),
-                Sort::FileAscending => has_pdf(pa).cmp(&has_pdf(pb)),
-            };
-            sort.then_with(|| title(a, b))
-        });
         if self.filter == Filter::Recent {
             self.visible.sort_by_key(|i| {
                 self.preferences
@@ -949,6 +964,35 @@ impl Workspace {
                     ))
                 });
             }
+            FormKind::Bibliography(references, folder) => {
+                self.launch_task("Importing bibliography…", cx, move |library| {
+                    let report = library
+                        .import_bibliography(&references, folder.as_deref(), false)
+                        .map_err(|error| error.to_string())?;
+                    Ok(format!(
+                        "{} added · {} existing · {} conflicts",
+                        report.added, report.existing, report.conflicts
+                    ))
+                });
+            }
+            FormKind::JumpPage => match get("Page").parse::<usize>() {
+                Ok(page)
+                    if page > 0
+                        && self
+                            .active_tab
+                            .and_then(|index| self.reader_tabs.get(index))
+                            .is_some_and(|tab| page <= tab.count) =>
+                {
+                    self.close_form(window, cx);
+                    self.jump_page(page, cx);
+                }
+                _ => {
+                    if let Some(dialog) = self.dialog.as_mut() {
+                        dialog.message = "Enter a valid page number.".into();
+                    }
+                    cx.notify();
+                }
+            },
             FormKind::AgentAccess => self.save_agent(cx),
             FormKind::Cloud => self.start_cloud(fields, cx),
             FormKind::CloudQuestion => self.answer_cloud(get("Answer"), cx),
@@ -965,7 +1009,7 @@ impl Workspace {
             multiple: mode == "pdfs",
             prompt: Some(
                 match mode {
-                    "import" => "Select zotero.sqlite",
+                    "import" => "Choose Zotero, BibTeX or RIS",
                     "pdfs" => "Add PDF files",
                     "sync" => "Choose sync folder",
                     "backup" => "Choose backup destination",
@@ -986,6 +1030,10 @@ impl Workspace {
                         let path=paths[0].clone();
                         match mode {
                             "import"=>{
+                                if path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "bib" | "bibtex" | "ris")) {
+                                    this.preview_bibliography(path, folder, cx);
+                                    return;
+                                }
                                 let l=this.library.clone();let p=path.clone();
                                 let task=cx.background_spawn(async move{l.preview_zotero(&p,None)});
                                 this.status="Inspecting Zotero library…".into();cx.notify();
@@ -1006,6 +1054,45 @@ impl Workspace {
             });
         }).detach();
     }
+    fn preview_bibliography(
+        &mut self,
+        path: PathBuf,
+        folder: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let library = self.library.clone();
+        let destination = folder.clone();
+        self.status = "Inspecting bibliography…".into();
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            let (references, skipped) = crate::bibliography::read(&path)?;
+            let report = library
+                .import_bibliography(&references, destination.as_deref(), true)
+                .map_err(|error| error.to_string())?;
+            Ok::<_, String>((references, skipped, report))
+        });
+        cx.spawn(async move |entity, cx| {
+            let result = task.await;
+            let _ = entity.update(cx, |this, cx| {
+                match result {
+                    Ok((references, skipped, report)) => {
+                        this.status.clear();
+                        this.dialog = Some(Form {
+                            kind: FormKind::Bibliography(Arc::new(references), folder),
+                            title: "Import bibliography".into(),
+                            fields: vec![],
+                            message: format!("{} new · {} existing · {} conflicts · {} untitled or unsupported entries skipped", report.added, report.existing, report.conflicts, skipped),
+                            choice: None,
+                            checked: false,
+                        });
+                    }
+                    Err(error) => this.status = error,
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
     fn download_arxiv(&mut self, cx: &mut Context<Self>) {
         let ids = self.selected_ids();
         if ids.is_empty() {
@@ -1202,7 +1289,9 @@ impl Workspace {
         let first = range.start.saturating_sub(1) + 1;
         let last = (range.end + 1).min(tab.count);
         let mut jobs = vec![];
-        for page in first..=last {
+        let mut pages: Vec<_> = (first..=last).collect();
+        pages.sort_by_key(|page| page.abs_diff(tab.page));
+        for page in pages {
             if tab.pending.len() >= 3 {
                 break;
             }
@@ -1473,10 +1562,22 @@ impl Workspace {
     }
 
     fn load_map(&mut self, cx: &mut Context<Self>) {
+        self.load_map_with_enrichment(false, cx);
+    }
+
+    fn load_map_with_enrichment(&mut self, enrich: bool, cx: &mut Context<Self>) {
+        self.map_revision += 1;
+        let revision = self.map_revision;
         let library = self.library.clone();
         let kind = self.map.kind.clone();
         let folder = self.folder.clone();
-        self.status = "Building research map…".into();
+        let directory = self.directory.clone();
+        self.status = if enrich {
+            "Checking OpenAlex citation links…"
+        } else {
+            "Building research map…"
+        }
+        .into();
         cx.notify();
         let kind_for_task = kind.clone();
         let task = cx.background_spawn(async move {
@@ -1489,28 +1590,36 @@ impl Workspace {
                 let map = library
                     .citation_map(folder.as_deref())
                     .map_err(|e| e.to_string())?;
+                let (map, openalex_edges, message) =
+                    crate::openalex::enrich_citation_map(map, &directory, enrich)
+                        .into_graph_parts();
+                data.message = message;
                 let ids: BTreeMap<_, _> = map
                     .papers
                     .iter()
                     .enumerate()
                     .map(|(i, p)| (p.id.clone(), i))
                     .collect();
-                data.nodes = map
-                    .papers
-                    .into_iter()
-                    .map(|p| MapNode {
-                        id: p.id,
-                        label: p.title,
-                        count: 1,
-                        x: 0.,
-                        y: 0.,
-                    })
-                    .collect();
-                data.edges = map
+                data.nodes = Arc::new(
+                    map.papers
+                        .into_iter()
+                        .map(|p| MapNode {
+                            id: p.id,
+                            label: p.title,
+                            count: 1,
+                            x: 0.,
+                            y: 0.,
+                        })
+                        .collect(),
+                );
+                let edges: BTreeSet<_> = map
                     .edges
                     .into_iter()
-                    .filter_map(|edge| Some((*ids.get(&edge.from)?, *ids.get(&edge.to)?)))
+                    .map(|edge| (edge.from, edge.to))
+                    .chain(openalex_edges)
+                    .filter_map(|(from, to)| Some((*ids.get(&from)?, *ids.get(&to)?)))
                     .collect();
+                data.edges = Arc::new(edges.into_iter().collect());
             } else {
                 let kind = match kind_for_task.as_str() {
                     "Authors" => "author",
@@ -1524,7 +1633,7 @@ impl Workspace {
                 for group in groups {
                     let value = serde_json::to_value(group).map_err(|e| e.to_string())?;
                     let i = data.nodes.len();
-                    data.nodes.push(MapNode {
+                    Arc::make_mut(&mut data.nodes).push(MapNode {
                         id: value["key"].as_str().unwrap_or("").into(),
                         label: value["label"].as_str().unwrap_or("").into(),
                         count: value["paper_count"].as_u64().unwrap_or(1) as usize,
@@ -1548,7 +1657,7 @@ impl Workspace {
                         }
                     }
                 }
-                data.edges = edges.into_iter().collect();
+                data.edges = Arc::new(edges.into_iter().collect());
             }
             layout_map(&mut data);
             Ok::<_, String>(data)
@@ -1556,11 +1665,12 @@ impl Workspace {
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             let _ = weak.update(cx, |this, cx| {
-                if this.map.kind == kind && this.view == View::Map {
+                if this.map_revision == revision && this.map.kind == kind && this.view == View::Map
+                {
                     match result {
                         Ok(data) => {
+                            this.status = data.message.clone().unwrap_or_default();
                             this.map = data;
-                            this.status = String::new();
                         }
                         Err(error) => this.status = error,
                     }
@@ -2962,7 +3072,20 @@ impl Workspace {
                     },
                 )),
             )
-            .child(text(format!("Page {page} of {count}"), 13., t.ink))
+            .child(
+                quiet_button("page-jump", format!("Page {page} of {count}"), None, t).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        this.make_form(
+                            FormKind::JumpPage,
+                            "Go to page",
+                            vec![("Page", page.to_string())],
+                            format!("Choose a page from 1 to {count}."),
+                            window,
+                            cx,
+                        );
+                    }),
+                ),
+            )
             .child(
                 quiet_button("pdf-next", "", Some("arrow"), t).on_click(cx.listener(
                     |this, _, _, cx| {
@@ -2976,11 +3099,15 @@ impl Workspace {
                 quiet_button("zoom-out", "", Some("minus"), t)
                     .on_click(cx.listener(|this, _, _, cx| this.zoom(-0.25, cx))),
             )
-            .child(text(
-                format!("{}%", (zoom * 100.).round() as u32),
-                13.,
-                t.ink,
-            ))
+            .child(
+                quiet_button(
+                    "reset-zoom",
+                    format!("{}%", (zoom * 100.).round() as u32),
+                    None,
+                    t,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.zoom(1. - zoom, cx))),
+            )
             .child(
                 quiet_button("zoom-in", "", Some("plus"), t)
                     .on_click(cx.listener(|this, _, _, cx| this.zoom(0.25, cx))),
@@ -3448,8 +3575,8 @@ impl Workspace {
     }
     fn map_view(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = self.theme();
-        let nodes = Arc::new(self.map.nodes.clone());
-        let edges = Arc::new(self.map.edges.clone());
+        let nodes = self.map.nodes.clone();
+        let edges = self.map.edges.clone();
         let zoom = self.map.zoom;
         let pan = self.map.pan;
         let selected = self.map.selected;
@@ -3531,15 +3658,34 @@ impl Workspace {
                     .items_center()
                     .justify_between()
                     .child(heading("Research map", 24., t))
-                    .child(text(
-                        format!(
-                            "{} nodes · {} connections",
-                            self.map.nodes.len(),
-                            self.map.edges.len()
-                        ),
-                        12.,
-                        t.muted,
-                    )),
+                    .child(
+                        div()
+                            .flex()
+                            .gap_3()
+                            .items_center()
+                            .when(self.map.kind == "Papers", |node| {
+                                node.child(
+                                    quiet_button(
+                                        "map-enrich",
+                                        "Find citation links",
+                                        Some("rotate"),
+                                        t,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| this.load_map_with_enrichment(true, cx),
+                                    )),
+                                )
+                            })
+                            .child(text(
+                                format!(
+                                    "{} nodes · {} connections",
+                                    self.map.nodes.len(),
+                                    self.map.edges.len()
+                                ),
+                                12.,
+                                t.muted,
+                            )),
+                    ),
             )
             .child(
                 div().flex().gap_2().children(
@@ -4244,6 +4390,8 @@ impl Workspace {
             }else{node});
         let action = match form.kind {
             FormKind::Import(_) => "Import library",
+            FormKind::Bibliography(_, _) => "Import references",
+            FormKind::JumpPage => "Go to page",
             FormKind::AgentAccess => "Save access",
             FormKind::Cloud => "Connect",
             FormKind::CloudQuestion => "Continue",
@@ -4830,7 +4978,7 @@ fn layout_map(map: &mut MapData) {
         return;
     }
     let mut links = vec![Vec::<usize>::new(); n];
-    for &(a, b) in &map.edges {
+    for &(a, b) in map.edges.iter() {
         if a < n && b < n {
             links[a].push(b);
             links[b].push(a);
@@ -4856,27 +5004,28 @@ fn layout_map(map: &mut MapData) {
             }
         }
     }
+    let nodes = Arc::make_mut(&mut map.nodes);
     for (rank, index) in order.into_iter().enumerate() {
         let radius = ((rank as f32 + 0.5) / n as f32).sqrt() * 0.46;
         let angle = rank as f32 * 2.399963;
-        map.nodes[index].x = 0.5 + radius * angle.cos();
-        map.nodes[index].y = 0.5 + radius * angle.sin();
+        nodes[index].x = 0.5 + radius * angle.cos();
+        nodes[index].y = 0.5 + radius * angle.sin();
     }
     // A few sparse link relaxation passes keep real connections close without forming an all-pairs graph.
     for _ in 0..15 {
         let mut offsets = vec![(0f32, 0f32); n];
-        for &(a, b) in &map.edges {
+        for &(a, b) in map.edges.iter() {
             if a >= n || b >= n {
                 continue;
             }
-            let dx = (map.nodes[b].x - map.nodes[a].x) * 0.013;
-            let dy = (map.nodes[b].y - map.nodes[a].y) * 0.013;
+            let dx = (nodes[b].x - nodes[a].x) * 0.013;
+            let dy = (nodes[b].y - nodes[a].y) * 0.013;
             offsets[a].0 += dx;
             offsets[a].1 += dy;
             offsets[b].0 -= dx;
             offsets[b].1 -= dy;
         }
-        for (i, node) in map.nodes.iter_mut().enumerate() {
+        for (i, node) in nodes.iter_mut().enumerate() {
             node.x = (node.x + offsets[i].0.clamp(-0.015, 0.015)).clamp(0.035, 0.965);
             node.y = (node.y + offsets[i].1.clamp(-0.015, 0.015)).clamp(0.035, 0.965);
         }

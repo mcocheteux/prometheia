@@ -1,3 +1,4 @@
+mod bibliography;
 mod icons;
 mod input;
 mod reader;

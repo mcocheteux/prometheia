@@ -19,9 +19,14 @@ The preview also supports `prometheia-gpui mcp --library /path/to/preview-librar
 
 - Virtualized library, metadata and PDF text search, folder hierarchy, selection, context menus and reference editing.
 - PDF previews, continuous reader with tabs, zoom, page controls, text selection and annotations.
-- Research map with library relationships, inbox, projects, statistics, and light, dark and sepia themes.
-- Zotero import preview, local PDF import, arXiv download, basic citation and bibliography export, backup and sync settings.
+- Research map with local citation links and optional OpenAlex enrichment, inbox, projects, statistics, and light, dark and sepia themes.
+- Zotero, BibTeX and RIS import previews, local PDF import and missing-file location, arXiv download, basic citation and bibliography export, backup and sync settings.
 
-The native preview is still being evaluated against the shipped UI. Full Zotero repair and bibliography import workflows, complete citation-style support, OpenAlex graph enrichment, browser connector/deep links, platform packaging, and parts of the project and sync workflows require further parity work. Only Linux has been exercised so far. The shipped application is the reference for production workflows.
+The native preview is still being evaluated against the shipped UI. Full Zotero repair workflows, complete citation-style support, advanced bibliography import options, browser connector/deep links, platform packaging, and parts of the project and sync workflows require further parity work. Only Linux has been exercised so far. The shipped application is the reference for production workflows.
 
 The native text input is adapted from the GPUI Apache-2.0 example. Its license and bundled font licenses are available in assets.
+
+
+## Desktop benchmark
+
+See [benchmark results and methodology](benchmark/README.md) for the comparison with the installed Tauri build. The benchmark uses a dedicated Linux X11 desktop and a synthetic library, alternating the application order across trials.
