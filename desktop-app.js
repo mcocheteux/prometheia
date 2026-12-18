@@ -2549,6 +2549,7 @@ async function openAgentSettings() {
       enabled: setup.access.enabled,
       allowNoteCreation: setup.access.allowNoteCreation ?? false,
       allowProjectProposals: setup.access.allowProjectProposals ?? false,
+      allowPdfDownloads: setup.access.allowPdfDownloads ?? false,
       collectionIds: new Set(setup.access.configured
         ? setup.access.collectionIds
         : state.library.collections.map(collection => collection.id)),
@@ -4302,10 +4303,10 @@ form.addEventListener('submit', event => {
       return;
     }
     if (state.dialog === 'agent') {
-      const { enabled, allowNoteCreation, allowProjectProposals, collectionIds } = state.agent.draft;
+      const { enabled, allowNoteCreation, allowProjectProposals, allowPdfDownloads, collectionIds } = state.agent.draft;
       const saved = [...collectionIds];
-      await desktop.saveAgentAccess(enabled, allowNoteCreation, saved, allowProjectProposals);
-      state.agent.setup.access = { configured: true, enabled, allowNoteCreation, allowProjectProposals, collectionIds: saved };
+      await desktop.saveAgentAccess(enabled, allowNoteCreation, saved, allowProjectProposals, allowPdfDownloads);
+      state.agent.setup.access = { configured: true, enabled, allowNoteCreation, allowProjectProposals, allowPdfDownloads, collectionIds: saved };
       updateAgentSummary();
       notice('Agent access saved.');
       return;
@@ -4479,7 +4480,7 @@ form.addEventListener('change', ({ target }) => {
   if (target.name === 'pdf_collection') state.localImport.collection = target.value;
   if (target.name === 'agent_enabled') {
     state.agent.draft.enabled = target.checked;
-    for (const [name, permission] of [['agent_write', 'allowNoteCreation'], ['agent_projects', 'allowProjectProposals']]) {
+    for (const [name, permission] of [['agent_write', 'allowNoteCreation'], ['agent_projects', 'allowProjectProposals'], ['agent_pdfs', 'allowPdfDownloads']]) {
       const field = form.elements[name];
       field.disabled = !target.checked;
       if (field.disabled) {
@@ -4490,11 +4491,12 @@ form.addEventListener('change', ({ target }) => {
   }
   if (target.name === 'agent_write') state.agent.draft.allowNoteCreation = target.checked;
   if (target.name === 'agent_projects') state.agent.draft.allowProjectProposals = target.checked;
+  if (target.name === 'agent_pdfs') state.agent.draft.allowPdfDownloads = target.checked;
   if (target.name === 'shared_collection') {
     if (target.checked) state.agent.draft.collectionIds.add(target.value);
     else state.agent.draft.collectionIds.delete(target.value);
   }
-  if (['agent_enabled', 'agent_write', 'agent_projects', 'shared_collection'].includes(target.name)) updateAgentSummary();
+  if (['agent_enabled', 'agent_write', 'agent_projects', 'agent_pdfs', 'shared_collection'].includes(target.name)) updateAgentSummary();
   if (target.id === 'mcp-client') {
     state.agent.client = target.value;
     const field = form.querySelector('#mcp-config-text');
@@ -4978,8 +4980,8 @@ async function refreshAgentNotes() {
   if (!state.ready || state.busy || dialog.open || checkingAgentNotes) return;
   checkingAgentNotes = true;
   try {
-    const latest = await desktop.latestAgentNote();
-    if (latest !== state.library.latestAgentNote && !state.busy && !dialog.open) await refreshLibrary();
+    const [latestNote, latestPdf] = await Promise.all([desktop.latestAgentNote(), desktop.latestAgentPdfDownload()]);
+    if ((latestNote !== state.library.latestAgentNote || latestPdf !== (state.library.latestAgentPdfDownload ?? null)) && !state.busy && !dialog.open) await refreshLibrary();
   } finally {
     checkingAgentNotes = false;
   }

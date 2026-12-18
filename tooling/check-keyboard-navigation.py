@@ -624,6 +624,34 @@ def check_group_map(browser, url, width, height):
 
 
 
+def check_agent_pdf_refresh(browser, url):
+    page = browser.new_page(viewport={"width": 1360, "height": 800})
+    page.add_init_script(FIXTURE + """
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      let revision = null;
+      window.completeAgentPdf = () => {
+        revision = 'pdf-change';
+        window.dispatchEvent(new Event('focus'));
+      };
+      window.__TAURI_INTERNALS__.invoke = async (name, args) => {
+        if (name === 'latest_agent_pdf_download') return revision;
+        const result = await invoke(name, args);
+        if (name === 'library_snapshot') {
+          result.latestAgentPdfDownload = revision;
+          result.references[0].fields.DOI = '10.48550/arxiv.2305.18290';
+          if (!revision) result.references[0].attachments = [];
+        }
+        return result;
+      };
+    """)
+    page.goto(url)
+    expect(page.get_by_role("button", name="Download arXiv PDF")).to_be_visible()
+    page.evaluate("window.completeAgentPdf()")
+    expect(page.get_by_role("button", name="Read paper")).to_be_visible()
+    expect(page.get_by_role("button", name="Download arXiv PDF")).to_have_count(0)
+    page.close()
+
+
 def check_agent_project_proposal(browser, url):
     page = browser.new_page(viewport={"width": 1240, "height": 720})
     page.add_init_script(FIXTURE + """
@@ -662,8 +690,11 @@ def check_agent_project_proposal(browser, url):
     proposals = dialog.get_by_role("switch", name="Allow project proposals")
     expect(proposals).not_to_be_checked()
     proposals.check()
+    downloads = dialog.get_by_role("switch", name="Allow arXiv PDF downloads")
+    expect(downloads).not_to_be_checked()
+    downloads.check()
     dialog.get_by_role("button", name="Save access").click()
-    page.wait_for_function("window.savedAgentAccess?.allowProjectProposals")
+    page.wait_for_function("window.savedAgentAccess?.allowProjectProposals && window.savedAgentAccess?.allowPdfDownloads")
     page.keyboard.press("Escape")
     page.get_by_role("button", name="Projects", exact=True).click()
     page.get_by_role("button", name="Agent proposals (1)").click()
@@ -2685,6 +2716,7 @@ def main():
         check_appearance(browser, url)
         print("Appearance passed system changes, focus retention, Dark and Sepia persistence, and PDF colors")
         check_agent_project_proposal(browser, url)
+        check_agent_pdf_refresh(browser, url)
         print("Agent permissions and project proposal review passed")
         check_safe_filing(browser, url)
         print("Safe filing and move undo passed")

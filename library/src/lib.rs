@@ -2,7 +2,7 @@ mod sync;
 pub use sync::{SyncReport, SyncSide, SyncStatus, SyncTarget, cloud};
 mod agent;
 pub use agent::{
-    AgentAccess, AgentLibrary, CitationMap, CitationMapPaper, AgentProjectDraft, AgentProjectProposal, DraftEvidence, DraftSearch, ProposalReview, ReviewedEvidence, EvidenceBatch, EvidenceQuery, LibraryPassages, PaperGraph, PaperNeighborhood, PassageFilter, PassageSearch, ResearchGroup,
+    AgentAccess, AgentArxivSource, AgentLibrary, CitationMap, CitationMapPaper, AgentProjectDraft, AgentProjectProposal, DraftEvidence, DraftSearch, ProposalReview, ReviewedEvidence, EvidenceBatch, EvidenceQuery, LibraryPassages, PaperGraph, PaperNeighborhood, PassageFilter, PassageSearch, ResearchGroup,
     ResearchGroupRef, ResearchGroups, ScopedPage, ScopedPdf,
 };
 mod folder_move;
@@ -441,6 +441,8 @@ pub struct LocalPdfFailure {
 pub struct Snapshot {
     #[serde(rename = "latestAgentNote")]
     pub latest_agent_note: Option<String>,
+    #[serde(rename = "latestAgentPdfDownload")]
+    pub latest_agent_pdf_download: Option<String>,
     pub collections: Vec<Collection>,
     pub references: Vec<Reference>,
 }
@@ -1407,6 +1409,7 @@ impl Library {
         })?;
         Ok(Snapshot {
             latest_agent_note: agent::latest_note(&tx)?,
+            latest_agent_pdf_download: agent::latest_pdf_download(&tx)?,
             collections,
             references: refs,
         })

@@ -872,9 +872,34 @@ pub(super) fn locate_pdf(library: &Library, attachment: &str, path: &Path) -> Re
 }
 
 pub(super) fn attach_pdf(library: &Library, reference: &str, source: &Path) -> Result<bool> {
+    Ok(attach_pdf_checked(library, reference, source, None)?.0)
+}
+
+pub(super) fn attach_agent_pdf(
+    library: &Library, source: &crate::AgentArxivSource, path: &Path,
+) -> Result<(bool, String)> {
+    attach_pdf_checked(library, &source.paper_id, path, Some(source))
+}
+
+fn attach_pdf_checked(
+    library: &Library, reference: &str, source: &Path, agent: Option<&crate::AgentArxivSource>,
+) -> Result<(bool, String)> {
     let path = selected_pdf(source)?;
-    let mut db = library.connect()?;
+    let mut db = if agent.is_some() {
+        let connection = Connection::open_with_flags(
+            library.directory.join("library.sqlite"), rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )?;
+        connection.busy_timeout(std::time::Duration::from_secs(8))?;
+        connection.pragma_update(None, "foreign_keys", true)?;
+        connection.pragma_update(None, "trusted_schema", false)?;
+        connection
+    } else { library.connect()? };
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if let Some(agent) = agent {
+        if let Some(id) = crate::agent::validate_arxiv_attachment(&tx, library, agent)? {
+            return Ok((false, id));
+        }
+    }
     let reference: String = tx
         .query_row(
             "SELECT id FROM refs WHERE id=coalesce((SELECT keeper FROM merged_refs WHERE alias=?1),?1)
@@ -886,33 +911,35 @@ pub(super) fn attach_pdf(library: &Library, reference: &str, source: &Path) -> R
 
     let mut objects = ObjectFiles::new(library);
     let digest = objects.copy_pdf(&path)?;
-    let exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attachments WHERE digest=?2 AND
-         (reference_id=?1 OR reference_id IN (SELECT alias FROM merged_refs WHERE keeper=?1)))",
-        params![reference, digest],
-        |row| row.get(0),
-    )?;
-    if !exists {
-        let filename = source
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("Paper.pdf");
-        // The same reference and bytes produce the same attachment on each device.
-        // A missing file may have been located with new bytes while keeping its old ID.
-        let id = format!(
-            "ref-pdf:{:x}",
-            Sha256::digest(format!("{reference}\0{digest}"))
-        );
-        tx.execute(
+    // An agent may only return attachment IDs from the authorized keeper. A shared
+    // PDF can reuse identical stored bytes even if an unshared alias owns those bytes.
+    let existing: Option<String> = tx.query_row(
+        "SELECT id FROM attachments WHERE digest=?2 AND
+         (reference_id=?1 OR (?3 AND reference_id IN (SELECT alias FROM merged_refs WHERE keeper=?1)))
+         ORDER BY id LIMIT 1",
+        params![reference, digest, agent.is_none()], |row| row.get(0),
+    ).optional()?;
+    let added = existing.is_none();
+    let id = if let Some(id) = existing { id } else {
+        let filename = source.file_name().and_then(|name| name.to_str()).unwrap_or("Paper.pdf");
+        let id = format!("ref-pdf:{:x}", Sha256::digest(format!("{reference}\0{digest}")));
+        tx.query_row(
             "INSERT INTO attachments (id,reference_id,title,filename,digest)
              VALUES (CASE WHEN EXISTS (SELECT 1 FROM attachments WHERE id=?1)
-                          THEN 'local:' || lower(hex(randomblob(16))) ELSE ?1 END,?2,?3,?3,?4)",
-            params![id, reference, filename, digest],
+                          THEN 'local:' || lower(hex(randomblob(16))) ELSE ?1 END,?2,?3,?3,?4)
+             RETURNING id",
+            params![id, reference, filename, digest], |row| row.get(0),
+        )?
+    };
+    if agent.is_some() {
+        tx.execute(
+            "INSERT INTO agent_pdf_activity VALUES (1,lower(hex(randomblob(16))))
+             ON CONFLICT(singleton) DO UPDATE SET revision=excluded.revision", [],
         )?;
     }
-    objects.committed = true;
     tx.commit()?;
-    Ok(!exists)
+    objects.committed = true;
+    Ok((added, id))
 }
 
 pub(super) fn add_pdf(

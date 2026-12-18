@@ -40,7 +40,7 @@ fn backs_up_committed_library_and_pdfs_and_restores_with_no_device_grants() {
          FROM attachments WHERE digest IS NOT NULL;
          INSERT INTO saved_searches (name,query,pdf) VALUES ('Find the study','title',0);",
     ).unwrap();
-    library.set_agent_access(true, &["study".into()]).unwrap();
+    library.configure_agent_download_permissions(true, false, false, true, &["study".into()]).unwrap();
     fs::write(source.join("cloud-credentials.txt"), "fixture credentials").unwrap();
     db.execute_batch(
         "INSERT INTO sync_checkpoint VALUES ('folder:/fixture','revision',0);
@@ -108,6 +108,7 @@ fn backs_up_committed_library_and_pdfs_and_restores_with_no_device_grants() {
         fs::read(&pdf).unwrap()
     );
     assert!(!restored.agent_access().unwrap().enabled);
+    assert!(!restored.agent_access().unwrap().allow_pdf_downloads);
     assert_eq!(
         restored
             .search_pdf_index("retained full-text")
@@ -124,6 +125,7 @@ fn backs_up_committed_library_and_pdfs_and_restores_with_no_device_grants() {
     }));
     db.execute_batch("ROLLBACK;").unwrap();
     assert!(library.agent_access().unwrap().enabled);
+    assert!(library.agent_access().unwrap().allow_pdf_downloads);
     let archived = Connection::open(destination.join("library.sqlite")).unwrap();
     assert_eq!(
         archived

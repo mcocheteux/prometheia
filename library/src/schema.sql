@@ -99,6 +99,16 @@ CREATE TRIGGER IF NOT EXISTS agent_reset_project_permission AFTER UPDATE ON agen
 BEGIN
     DELETE FROM agent_project_permission WHERE singleton=NEW.singleton;
 END;
+CREATE TABLE IF NOT EXISTS agent_pdf_permission (
+    singleton INTEGER PRIMARY KEY REFERENCES agent_config(singleton) ON DELETE CASCADE
+);
+CREATE TRIGGER IF NOT EXISTS agent_reset_pdf_permission AFTER UPDATE ON agent_config
+BEGIN
+    DELETE FROM agent_pdf_permission WHERE singleton=NEW.singleton;
+END;
+CREATE TABLE IF NOT EXISTS agent_pdf_activity (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS agent_project_proposals (
     id TEXT PRIMARY KEY, payload TEXT, created_at INTEGER NOT NULL
 );

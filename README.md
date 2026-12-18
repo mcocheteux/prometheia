@@ -44,7 +44,7 @@ Check [GitHub Releases](https://github.com/mcocheteux/prometheia/releases) for a
 
 ### Give agents sources they can cite
 
-Share only the collections you choose through local MCP. Agents can find passages across papers, follow related works, and cite physical PDF pages. Let an agent propose a project, organize papers, save PDF searches, or draft an evidence table. Check the quotes, edit the findings, and approve the changes you want in Prometheia. [Set up Codex or Claude](docs/USER_GUIDE.md#give-codex-or-claude-access) · [Review a project proposal](docs/USER_GUIDE.md#review-an-agent-project-proposal)
+Share only the collections you choose through local MCP. Agents can find passages across papers, follow related works, and cite physical PDF pages. With permission, agents can also download missing public arXiv PDFs. Let an agent propose a project, organize papers, save PDF searches, or draft an evidence table. Check the quotes, edit the findings, and approve the changes you want in Prometheia. [Set up Codex or Claude](docs/USER_GUIDE.md#give-codex-or-claude-access) · [Review a project proposal](docs/USER_GUIDE.md#review-an-agent-project-proposal)
 
 ![Review screen with selected papers, a saved search, and an editable evidence row linked to its PDF page](docs/images/agent-review.webp)
 

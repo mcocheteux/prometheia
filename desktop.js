@@ -145,9 +145,10 @@ export const writeReaderNote = fields => invoke('write_reader_note', fields);
 export const removeReaderNote = id => invoke('remove_reader_note', { id });
 export const restoreReaderNote = id => invoke('restore_reader_note', { id });
 export const agentSetup = () => invoke('agent_setup');
-export const saveAgentAccess = (enabled, allowNoteCreation, collectionIds, allowProjectProposals = false) =>
-  invoke('set_agent_access', { enabled, allowNoteCreation, allowProjectProposals, collectionIds });
+export const saveAgentAccess = (enabled, allowNoteCreation, collectionIds, allowProjectProposals = false, allowPdfDownloads = false) =>
+  invoke('set_agent_access', { enabled, allowNoteCreation, allowProjectProposals, allowPdfDownloads, collectionIds });
 export const latestAgentNote = () => invoke('latest_agent_note');
+export const latestAgentPdfDownload = () => invoke('latest_agent_pdf_download');
 export const syncStatus = () => invoke('sync_status');
 export const saveSync = (target, automatic) => invoke('configure_sync', { target, automatic });
 export const syncNow = (choices = null) => invoke('sync_now', { choices });

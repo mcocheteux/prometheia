@@ -27,6 +27,7 @@ pub struct AgentAccess {
     pub enabled: bool,
     pub allow_note_creation: bool,
     pub allow_project_proposals: bool,
+    pub allow_pdf_downloads: bool,
     pub collection_ids: Vec<String>,
 }
 
@@ -44,6 +45,15 @@ impl Library {
         )?;
         connection.busy_timeout(Duration::from_secs(3))?;
         latest_note(&connection)
+    }
+
+    pub fn latest_agent_pdf_download(directory: impl AsRef<Path>) -> Result<Option<String>> {
+        let connection = Connection::open_with_flags(
+            directory.as_ref().join("library.sqlite"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        connection.busy_timeout(Duration::from_secs(3))?;
+        latest_pdf_download(&connection)
     }
 
     pub fn set_agent_access(&self, enabled: bool, collections: &[String]) -> Result<AgentAccess> {
@@ -66,6 +76,17 @@ impl Library {
         allow_project_proposals: bool,
         collections: &[String],
     ) -> Result<AgentAccess> {
+        self.configure_agent_download_permissions(enabled, allow_note_creation, allow_project_proposals, false, collections)
+    }
+
+    pub fn configure_agent_download_permissions(
+        &self,
+        enabled: bool,
+        allow_note_creation: bool,
+        allow_project_proposals: bool,
+        allow_pdf_downloads: bool,
+        collections: &[String],
+    ) -> Result<AgentAccess> {
         if enabled && collections.is_empty() {
             return Err(Error::Invalid(
                 "Select at least one collection to enable agent access.".into(),
@@ -82,6 +103,9 @@ impl Library {
         }
         if enabled && allow_project_proposals {
             tx.execute("INSERT INTO agent_project_permission VALUES (1)", [])?;
+        }
+        if enabled && allow_pdf_downloads {
+            tx.execute("INSERT INTO agent_pdf_permission VALUES (1)", [])?;
         }
         tx.execute("DELETE FROM agent_collections", [])?;
         for id in collections {
@@ -114,6 +138,7 @@ fn access(tx: &Transaction<'_>) -> Result<AgentAccess> {
         enabled: enabled.unwrap_or(false),
         allow_note_creation: enabled.unwrap_or(false) && note_creation_allowed(tx)?,
         allow_project_proposals: enabled.unwrap_or(false) && proposals::permission(tx)?,
+        allow_pdf_downloads: enabled.unwrap_or(false) && pdf_download_allowed(tx)?,
         collection_ids,
     })
 }
@@ -133,6 +158,70 @@ fn note_creation_allowed(tx: &Transaction<'_>) -> Result<bool> {
         )?)
 }
 
+fn pdf_download_allowed(tx: &Transaction<'_>) -> Result<bool> {
+    let available: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='agent_pdf_permission' AND type='table')",
+        [], |row| row.get(0),
+    )?;
+    Ok(available && tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_pdf_permission p JOIN agent_config c
+         ON p.singleton=c.singleton WHERE c.enabled=1)", [], |row| row.get(0),
+    )?)
+}
+
+fn require_pdf_download(tx: &Transaction<'_>) -> Result<()> {
+    if pdf_download_allowed(tx)? { Ok(()) } else {
+        Err(Error::Invalid("PDF downloads are off. Enable Allow arXiv PDF downloads in Prometheia’s Agent access settings.".into()))
+    }
+}
+
+pub struct AgentArxivSource {
+    requested_id: String,
+    pub paper_id: String,
+    pub fields: BTreeMap<String, String>,
+    pub existing_attachment_id: Option<String>,
+}
+
+fn arxiv_source(tx: &Transaction<'_>, library: &Library, paper: &str) -> Result<AgentArxivSource> {
+    require_pdf_download(tx)?;
+    require_paper(tx, paper)?;
+    let keeper: String = tx.query_row(
+        "SELECT coalesce((SELECT keeper FROM merged_refs WHERE alias=?1),?1)", [paper], |row| row.get(0),
+    )?;
+    require_paper(tx, &keeper)?;
+    let mut fields = BTreeMap::new();
+    for id in [keeper.as_str(), paper] {
+        let encoded: String = tx.query_row(
+            "SELECT fields FROM refs WHERE id=?1 AND kind<>'note'", [id], |row| row.get(0),
+        ).optional()?.ok_or_else(not_shared)?;
+        let metadata: BTreeMap<String, String> = serde_json::from_str(&encoded)?;
+        fields.extend(metadata);
+    }
+    let mut query = tx.prepare(
+        "SELECT id,digest FROM attachments WHERE reference_id=?1 AND digest IS NOT NULL ORDER BY id"
+    )?;
+    let mut rows = query.query([&keeper])?;
+    let mut existing_attachment_id = None;
+    while let Some(row) = rows.next()? {
+        let digest: String = row.get(1)?;
+        if library.available_pdf(&digest).is_some() {
+            existing_attachment_id = Some(row.get(0)?);
+            break;
+        }
+    }
+    Ok(AgentArxivSource { requested_id: paper.into(), paper_id: keeper, fields, existing_attachment_id })
+}
+
+pub(crate) fn validate_arxiv_attachment(
+    tx: &Transaction<'_>, library: &Library, source: &AgentArxivSource,
+) -> Result<Option<String>> {
+    let current = arxiv_source(tx, library, &source.requested_id)?;
+    if current.paper_id != source.paper_id || current.fields != source.fields {
+        return Err(Error::Invalid("The paper changed while the PDF was being downloaded. Try again.".into()));
+    }
+    Ok(current.existing_attachment_id)
+}
+
 #[derive(Clone)]
 pub struct AgentLibrary {
     directory: PathBuf,
@@ -144,6 +233,7 @@ pub struct AgentScope {
     pub enabled: bool,
     pub allow_note_creation: bool,
     pub allow_project_proposals: bool,
+    pub allow_pdf_downloads: bool,
     pub collections: Vec<Collection>,
 }
 
@@ -282,7 +372,7 @@ impl AgentLibrary {
     pub fn scope(&self) -> Result<AgentScope> {
         self.read(|tx, enabled| {
             if !enabled {
-                return Ok(AgentScope { enabled, allow_note_creation: false, allow_project_proposals: false, collections: Vec::new() });
+                return Ok(AgentScope { enabled, allow_note_creation: false, allow_project_proposals: false, allow_pdf_downloads: false, collections: Vec::new() });
             }
             let collections = crate::query_all(tx,
                 "SELECT c.id,c.name,c.library,parent.collection_id FROM collections c
@@ -291,7 +381,7 @@ impl AgentLibrary {
                  ORDER BY c.name COLLATE NOCASE,c.id",
                 |row| Ok(Collection { id: row.get(0)?, name: row.get(1)?, library: row.get(2)?, parent: row.get(3)? }),
             )?;
-            Ok(AgentScope { enabled, allow_note_creation: note_creation_allowed(tx)?, allow_project_proposals: proposals::permission(tx)?, collections })
+            Ok(AgentScope { enabled, allow_note_creation: note_creation_allowed(tx)?, allow_project_proposals: proposals::permission(tx)?, allow_pdf_downloads: pdf_download_allowed(tx)?, collections })
         })
     }
 
@@ -400,6 +490,19 @@ impl AgentLibrary {
             }))?.collect::<rusqlite::Result<_>>()?;
             Ok(AgentPaperDetail { paper, collection_ids, attachments })
         })
+    }
+
+    pub fn prepare_arxiv_download(&self, paper: &str) -> Result<AgentArxivSource> {
+        let library = Library { directory: self.directory.clone() };
+        self.read(|tx, enabled| {
+            require_enabled(enabled)?;
+            arxiv_source(tx, &library, paper)
+        })
+    }
+
+    pub fn attach_arxiv_pdf(&self, source: &AgentArxivSource, path: &Path) -> Result<(bool, String)> {
+        let library = Library { directory: self.directory.clone() };
+        crate::zotero::attach_agent_pdf(&library, source, path)
     }
 
     pub fn create_note(&self, paper: &str, title: &str, text: &str) -> Result<String> {
@@ -715,4 +818,11 @@ pub(crate) fn latest_note(connection: &Connection) -> Result<Option<String>> {
             |row| row.get(0),
         )
         .optional()?)
+}
+
+pub(crate) fn latest_pdf_download(connection: &Connection) -> Result<Option<String>> {
+    Ok(connection.query_row(
+        "SELECT revision FROM agent_pdf_activity WHERE singleton=1",
+        [], |row| row.get(0),
+    ).optional()?)
 }

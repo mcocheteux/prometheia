@@ -66,6 +66,84 @@ impl Drop for Client {
 }
 
 #[test]
+fn arxiv_download_permission_and_scope_are_rechecked_before_attachment() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("library");
+    let pdf = directory.path().join("arxiv-fixture.pdf");
+    std::fs::write(&pdf, sample_pdf()).unwrap();
+    let library = Library::open(&path).unwrap();
+    library.add_reference("Shared missing PDF", "Researcher", "2026").unwrap();
+    library.add_reference("Private paper", "Researcher", "2026").unwrap();
+    let shared = library.create_collection("Shared", None).unwrap();
+    let snapshot = library.snapshot().unwrap();
+    let paper = snapshot.references.iter().find(|row| row.title == "Shared missing PDF").unwrap().id.clone();
+    let private = snapshot.references.iter().find(|row| row.title == "Private paper").unwrap().id.clone();
+    library.file_references(std::slice::from_ref(&paper), &shared).unwrap();
+    let agent = AgentLibrary::new(&path);
+    library.set_agent_access(true, std::slice::from_ref(&shared)).unwrap();
+    assert!(agent.prepare_arxiv_download(&paper).is_err());
+    let mut client = Client::open(&path);
+    client.rpc("initialize", json!({
+        "protocolVersion":"2025-03-26", "capabilities":{}, "clientInfo":{"name":"fixture","version":"1"}
+    }));
+    client.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    assert_eq!(client.tool("download_arxiv_pdfs", json!({"paper_ids":[paper]}))["isError"], true);
+
+    library.configure_agent_download_permissions(true, false, false, true, std::slice::from_ref(&shared)).unwrap();
+    assert_eq!(client.tool("list_shared_collections", json!({}))["structuredContent"]["allow_pdf_downloads"], true);
+    assert!(agent.prepare_arxiv_download(&private).is_err());
+    let source = agent.prepare_arxiv_download(&paper).unwrap();
+    let missing = client.tool("download_arxiv_pdfs", json!({"paper_ids":[paper,private]}));
+    assert_eq!(missing["structuredContent"]["papers"][0]["status"], "unavailable");
+    assert_eq!(missing["structuredContent"]["papers"][1]["error"], "This item was not found in your shared collections.");
+    library.set_agent_access(true, std::slice::from_ref(&shared)).unwrap();
+    assert!(agent.attach_arxiv_pdf(&source, &pdf).is_err());
+    assert!(library.snapshot().unwrap().references.iter().all(|row| row.attachments.is_empty()));
+    let restricted = library.create_collection("Other scope", None).unwrap();
+    library.configure_agent_download_permissions(true, false, false, true, std::slice::from_ref(&restricted)).unwrap();
+    assert!(agent.attach_arxiv_pdf(&source, &pdf).is_err());
+    library.configure_agent_download_permissions(true, false, false, true, std::slice::from_ref(&shared)).unwrap();
+    let (added, attachment) = agent.attach_arxiv_pdf(&source, &pdf).unwrap();
+    assert!(added);
+    assert!(Library::latest_agent_pdf_download(&path).unwrap().is_some());
+    assert_eq!(agent.attach_arxiv_pdf(&source, &pdf).unwrap(), (false, attachment.clone()));
+    let response = client.tool("download_arxiv_pdfs", json!({"paper_ids":[paper,private]}));
+    assert_eq!(response["structuredContent"]["papers"][0]["attachment_id"], attachment);
+    assert_eq!(response["structuredContent"]["papers"][0]["status"], "already_available");
+    assert_eq!(response["structuredContent"]["papers"][1]["status"], "unavailable");
+    let page = client.tool("read_pdf_page", json!({"attachment_id": attachment, "page":1}));
+    assert!(page["structuredContent"]["text"].as_str().unwrap().contains("Navigation"));
+    library.configure_agent_download_permissions(false, true, true, true, &[]).unwrap();
+    assert!(!library.agent_access().unwrap().allow_pdf_downloads);
+    assert!(agent.attach_arxiv_pdf(&source, &pdf).is_err());
+}
+
+#[test]
+#[ignore = "downloads a public arXiv PDF over the network"]
+fn downloads_a_public_arxiv_pdf_through_stdio() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("library");
+    let library = Library::open(&path).unwrap();
+    library.add_reference_details("Public arXiv fixture", "Researcher", "2023", "10.48550/arxiv.2305.18290", "", "").unwrap();
+    let paper = library.snapshot().unwrap().references[0].id.clone();
+    let collection = library.create_collection("Shared", None).unwrap();
+    library.file_references(std::slice::from_ref(&paper), &collection).unwrap();
+    library.configure_agent_download_permissions(true, false, false, true, std::slice::from_ref(&collection)).unwrap();
+    let mut client = Client::open(&path);
+    client.rpc("initialize", json!({
+        "protocolVersion":"2025-03-26", "capabilities":{}, "clientInfo":{"name":"fixture","version":"1"}
+    }));
+    client.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    let reply = client.tool("download_arxiv_pdfs", json!({"paper_ids":[paper]}));
+    let result = &reply["structuredContent"]["papers"][0];
+    assert_eq!(result["status"], "attached", "{reply}");
+    let attachment = result["attachment_id"].as_str().unwrap();
+    let page = client.tool("read_pdf_page", json!({"attachment_id":attachment,"page":1}));
+    assert!(page["structuredContent"]["text"].as_str().is_some_and(|text| !text.is_empty()));
+    assert_eq!(client.tool("download_arxiv_pdfs", json!({"paper_ids":[paper]}))["structuredContent"]["papers"][0]["status"], "already_available");
+}
+
+#[test]
 fn stdio_tools_read_shared_text_and_recheck_scope_after_cache_is_warm() {
     let directory = tempdir().unwrap();
     let pdf = directory.path().join("navigation.pdf");
@@ -132,7 +210,7 @@ fn stdio_tools_read_shared_text_and_recheck_scope_after_cache_is_warm() {
         .unwrap();
     assert_eq!(collect_tool["inputSchema"]["required"], json!(["queries"]));
     for tool in tools {
-        let is_writer = tool["name"] == "create_note" || tool["name"] == "propose_research_project";
+        let is_writer = ["create_note", "propose_research_project", "download_arxiv_pdfs"].contains(&tool["name"].as_str().unwrap_or_default());
         assert_eq!(tool["annotations"]["readOnlyHint"], !is_writer);
         assert_eq!(tool["annotations"]["destructiveHint"], false);
     }

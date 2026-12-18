@@ -571,13 +571,15 @@ async fn set_agent_access(
     enabled: bool,
     allow_note_creation: Option<bool>,
     allow_project_proposals: Option<bool>,
+    allow_pdf_downloads: Option<bool>,
     collection_ids: Vec<String>,
 ) -> Result<prometheia_library::AgentAccess, String> {
     run(directory, move |library| {
-        library.configure_agent_permissions(
+        library.configure_agent_download_permissions(
             enabled,
             allow_note_creation.unwrap_or(false),
             allow_project_proposals.unwrap_or(false),
+            allow_pdf_downloads.unwrap_or(false),
             &collection_ids,
         )
     })
@@ -589,6 +591,16 @@ async fn latest_agent_note(directory: State<'_, DataDirectory>) -> Result<Option
     let path = directory.path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         Library::latest_agent_note(path).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn latest_agent_pdf_download(directory: State<'_, DataDirectory>) -> Result<Option<String>, String> {
+    let path = directory.path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        Library::latest_agent_pdf_download(path).map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -1002,6 +1014,7 @@ fn main() {
             agent_setup,
             set_agent_access,
             latest_agent_note,
+            latest_agent_pdf_download,
             sync_status,
             configure_sync,
             sync_now,
