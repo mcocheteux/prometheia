@@ -12,7 +12,9 @@ export function keyboardShortcuts() {
       ['Open the selected paper’s PDF from its row', [[cmd, 'Enter']]],
       ['Open or focus reference details', [[cmd, 'I']]],
       ['Close the details drawer or leave selection mode', [['Esc']]],
-      ['Select a range of references', [['Shift', 'Click']]],
+      ['Toggle a paper in the selection', [[cmd, 'Click'], [cmd, 'Space']]],
+      ['Select a range of references', [['Shift', 'Click'], ['Shift', '↑/↓']]],
+      ['Select all results', [[cmd, 'A']]],
     ]],
     ['PDF reader', [
       ['Find text in the current PDF', [[cmd, 'F']]],
