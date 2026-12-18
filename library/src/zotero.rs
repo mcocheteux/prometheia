@@ -477,6 +477,19 @@ impl Zotero {
         })
     }
 
+    fn exclude_deleted_references(&mut self, db: &Connection) -> Result<()> {
+        let deleted: HashSet<String> = query_all(db, "SELECT reference_id FROM deleted_references", |row| row.get(0))?.into_iter().collect();
+        let removed: HashSet<_> = self.references.iter().copied().filter(|id| deleted.contains(&self.items[id].id)).collect();
+        if removed.is_empty() { return Ok(()); }
+        let attachments: HashSet<_> = self.attachments.iter().filter(|row| removed.contains(&row.reference)).map(|row| row.item).collect();
+        self.references.retain(|id| !removed.contains(id));
+        self.memberships.retain(|(_, reference, _)| !removed.contains(reference));
+        self.attachments.retain(|row| !attachments.contains(&row.item));
+        self.notes.retain(|row| !removed.contains(&row.reference) && !row.attachment.is_some_and(|id| attachments.contains(&id)));
+        self.annotations.retain(|row| !attachments.contains(&row.attachment));
+        Ok(())
+    }
+
     fn resolve_pdfs(
         &mut self,
         library: &Library,
@@ -794,6 +807,7 @@ pub(super) fn preview(
     let mut source = Zotero::read(path, options)?;
     let mut db = library.connect()?;
     let tx = db.transaction()?;
+    source.exclude_deleted_references(&tx)?;
     source.resolve_pdfs(library, &tx, options.locations)?;
     source.report(&tx)
 }
@@ -807,6 +821,7 @@ pub(super) fn import(
     let mut db = library.connect()?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut objects = ObjectFiles::new(library);
+    source.exclude_deleted_references(&tx)?;
     source.resolve_pdfs(library, &tx, options.locations)?;
     let report = source.report(&tx)?;
     source.write(&tx, &mut objects)?;

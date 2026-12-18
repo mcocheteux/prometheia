@@ -198,6 +198,7 @@ const TABLES: &[Table] = &[
         columns: "collection_id,reference_id",
         keys: 2,
     },
+    Table { name: "deleted_references", columns: "reference_id", keys: 1 },
     Table {
         name: "deleted_zotero_collections",
         columns: "collection_id",
@@ -275,6 +276,23 @@ impl Catalog {
         mut review: Option<&mut SyncReview>,
         storage_revision: Option<&str>,
     ) -> Result<Self> {
+        // A deletion tombstone applies to every replica, including a device that has not synced before.
+        let deleted: BTreeSet<String> = [left_catalog, right_catalog, base].into_iter()
+            .filter_map(|catalog| catalog.rows.get("deleted_references"))
+            .flat_map(|rows| rows.values().filter_map(|row| row[0].as_str().map(str::to_owned))).collect();
+        let cleaned_left;
+        let cleaned_right;
+        let cleaned_base;
+        let cleaned_preferred;
+        let (left_catalog, right_catalog, base, preferred) = if deleted.is_empty() {
+            (left_catalog, right_catalog, base, preferred)
+        } else {
+            cleaned_left = left_catalog.without_deleted_references(&deleted);
+            cleaned_right = right_catalog.without_deleted_references(&deleted);
+            cleaned_base = base.without_deleted_references(&deleted);
+            cleaned_preferred = preferred.map(|catalog| catalog.without_deleted_references(&deleted));
+            (&cleaned_left, &cleaned_right, &cleaned_base, cleaned_preferred.as_ref())
+        };
         let mut merged = BTreeMap::new();
         for table in TABLES {
             let left = left_catalog.rows.get(table.name);
@@ -291,7 +309,7 @@ impl Catalog {
                 let l = left.and_then(|rows| rows.get(key));
                 let r = right.and_then(|rows| rows.get(key));
                 let old = base.and_then(|rows| rows.get(key));
-                let removal = matches!(table.name, "zotero_membership_exclusions" | "deleted_zotero_collections");
+                let removal = matches!(table.name, "zotero_membership_exclusions" | "deleted_zotero_collections" | "deleted_references");
                 // An absent removal record is not an undo. A live folder or
                 // membership below is the affirmative change that clears it.
                 let matching = if removal { Some(l.or(r)) } else { three_way(l, r, old, None) };
@@ -342,6 +360,40 @@ impl Catalog {
         Ok(catalog)
     }
 
+    fn without_deleted_references(&self, deleted: &BTreeSet<String>) -> Self {
+        let mut catalog = self.clone();
+        let removed = |value: &Value| value.as_str().is_some_and(|id| deleted.contains(id));
+        let attachments: BTreeSet<String> = catalog.rows.get("attachments").into_iter().flat_map(|rows| rows.values())
+            .filter(|row| removed(&row[1])).filter_map(|row| row[0].as_str().map(str::to_owned)).collect();
+        let attachment_removed = |value: &Value| value.as_str().is_some_and(|id| attachments.contains(id));
+        let notes: BTreeSet<String> = catalog.rows.get("notes").into_iter().flat_map(|rows| rows.values())
+            .filter(|row| removed(&row[1]) || attachment_removed(&row[2])).filter_map(|row| row[0].as_str().map(str::to_owned)).collect();
+        let annotations: BTreeSet<String> = catalog.rows.get("annotations").into_iter().flat_map(|rows| rows.values())
+            .filter(|row| attachment_removed(&row[1])).filter_map(|row| row[0].as_str().map(str::to_owned)).collect();
+        for (table, rows) in &mut catalog.rows {
+            rows.retain(|_, row| !match table.as_str() {
+                "refs" | "creator_details" => removed(&row[0]),
+                "memberships" | "zotero_membership_exclusions" => removed(&row[1]),
+                "attachments" => attachment_removed(&row[0]),
+                "notes" | "note_edits" => row[0].as_str().is_some_and(|id| notes.contains(id)),
+                "annotations" | "annotation_edits" => row[0].as_str().is_some_and(|id| annotations.contains(id)),
+                _ => false,
+            });
+        }
+        catalog.rows.retain(|_, rows| !rows.is_empty());
+        // Propagate tombstones even when a prior catalog lacked this table.
+        let tombstones = catalog.rows.entry("deleted_references".into()).or_default();
+        for id in deleted {
+            let row = vec![Value::String(id.clone())];
+            if let Ok(key) = key(&row, 1) { tombstones.insert(key, row); }
+        }
+        catalog
+    }
+
+    pub fn has_reference_removals(&self) -> bool {
+        self.rows.contains_key("deleted_references")
+    }
+
     pub fn has_zotero_removals(&self) -> bool {
         self.rows.contains_key("zotero_membership_exclusions")
             || self.rows.contains_key("deleted_zotero_collections")
@@ -349,7 +401,7 @@ impl Catalog {
 
     pub fn same_library(&self, other: &Self) -> bool {
         TABLES.iter().filter(|table| {
-            !matches!(table.name, "zotero_membership_exclusions" | "deleted_zotero_collections")
+            !matches!(table.name, "zotero_membership_exclusions" | "deleted_zotero_collections" | "deleted_references")
         }).all(|table| self.rows.get(table.name) == other.rows.get(table.name))
     }
 

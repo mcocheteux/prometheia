@@ -317,6 +317,10 @@ function inspector(item) {
       ${button('cite', 'Cite', 'cite', file ? 'quiet-action' : 'primary')}
       ${button('edit', 'Edit', 'edit', 'quiet-action')}
       ${button('related-papers', 'Related', 'graph', 'quiet-action', 'aria-label="Related papers"')}
+      <details class="library-tools paper-actions"><summary class="icon-button" aria-label="Paper actions" title="Paper actions">${icon('more')}</summary>
+        <div class="library-tools-panel">${item.collections.includes(state.filter) ? button('remove-collection-reference', 'Remove from folder', 'folder', 'nav-link', value(item.id)) : ''}
+          ${button('delete-reference', 'Delete from library', '', 'nav-link danger-button', value(item.id))}</div>
+      </details>
     </div>
     <div class="detail-section"><div class="section-actions"><h3>Publication</h3><span data-github-reference="${escape(item.id)}" hidden></span></div><dl>${[
       ['Journal', journal(item)], ['Date', publicationDate(item)], ['DOI', item.fields.DOI],
@@ -409,8 +413,7 @@ function referenceList(heading, items, saved) {
       <div class="research-toolbar">${button('home', 'Browse library', 'library', 'primary')}</div></section>`;
   }
   const showResume = state.filter === 'library' && !state.query && !state.group && state.recent.length;
-  const lastOpened = state.recent[0];
-  const recent = showResume && state.library.references.find(item => item.id === (state.research.merged[lastOpened] || lastOpened));
+  const recent = showResume && state.recent.map(id => state.library.references.find(item => item.id === (state.research.merged[id] || id))).find(item => item && preferredPdf(item));
   const inCollection = Boolean(folder);
   const canBrowseGroups = state.library.references.length && (state.filter === 'library' || inCollection);
   const recentFile = recent && preferredPdf(recent);
@@ -426,14 +429,11 @@ function referenceList(heading, items, saved) {
       ${state.filter === 'inbox' ? `<div class="research-toolbar">${button('capture-browser', 'Capture from browser', 'link')}${current() ? button('finish-inbox', 'Mark as reviewed', '', 'secondary', value(current().id)) : ''}</div>` : ''}
       ${state.query.trim() && !state.group && !recentView ? `<div class="research-toolbar">${saved ? button('remove-search', 'Remove saved search', '', 'secondary', value(saved.id))
         : button('save-search', 'Save search', 'plus', 'secondary')}</div>` : ''}
-      ${recentFile ? `<section class="continue">
-        <div class="continue-text"><p>Continue reading</p><h2 title="${escape(recent.title)}">${escape(recent.title)}</h2>
-        <span>${escape(authors(recent) || journal(recent))}</span>
-        ${button('open-file', 'Resume reading', 'arrow', 'resume', value(recentFile.id))}</div>
-        <button type="button" class="cover-art" data-desktop="open-file" ${value(recentFile.id)} aria-label="Open saved PDF page">
-          <span class="cover-copy cover-preview" data-reading-preview ${value(recentFile.id)} aria-hidden="true">${icon('paper', 21)}</span>
-        </button>
-      </section>` : ''}
+      ${recentFile ? `<button type="button" class="continue continue-action" data-desktop="open-file" ${value(recentFile.id)} aria-label="Resume reading">
+        <span class="continue-text"><span class="continue-label">Continue reading</span><span class="continue-title" title="${escape(recent.title)}">${escape(recent.title)}</span>
+        <span class="continue-byline">${escape(authors(recent) || journal(recent))}</span></span>
+        <span class="cover-art" aria-hidden="true"><span class="cover-copy cover-preview" data-reading-preview ${value(recentFile.id)}>${icon('paper', 21)}</span></span>
+      </button>` : ''}
       ${showEmptyLibrary ? `<section class="empty-library" aria-labelledby="empty-heading"><span class="document-icon">${icon('library', 23)}</span>
         <h2 id="empty-heading">Your library starts here</h2>${quiet(empty)}
         <div class="research-toolbar">${button('import', 'Import from Zotero', 'import', 'primary')}
@@ -467,6 +467,7 @@ function referenceList(heading, items, saved) {
           ${button('export-bibliography', 'Export selection', '', 'secondary small-button', 'disabled')}
           ${button('citation-batch', 'Check citations', '', 'secondary small-button', 'disabled')}
           ${inCollection ? button('remove-collection-selection', 'Remove from collection', '', 'secondary small-button', 'disabled') : ''}
+          ${button('delete-selection', 'Delete from library', '', 'secondary small-button danger-button', 'disabled')}
           ${button('file-selection', 'File papers', 'folder', 'primary small-button', 'disabled')}
         </div>
       </div>` : ''}
@@ -576,6 +577,8 @@ function paintSelection() {
   root.querySelector('[data-desktop="file-selection"]').disabled = count === 0;
   const remove = root.querySelector('[data-desktop="remove-collection-selection"]');
   if (remove) remove.disabled = count === 0;
+  const deletion = root.querySelector('[data-desktop="delete-selection"]');
+  if (deletion) deletion.disabled = count === 0;
   root.querySelector('[data-desktop="export-bibliography"]').disabled =
     !count || !visible.some(item => state.selection.has(item.id) && isBibliographyReference(item));
   root.querySelector('[data-desktop="citation-batch"]').disabled =
@@ -2044,16 +2047,17 @@ function showFolderAction() {
     <footer>${cancel}<button type="submit" class="primary" ${state.busy || destination === (folder.parent || '') ? 'disabled' : ''}>Move folder</button></footer>`;
 }
 
-function showCollectionRemoval() {
-  const { references, collection } = state.collectionRemoval;
+function showReferenceRemoval() {
+  const { references, collection } = state.referenceRemoval;
   const count = references.length;
   const disabled = state.busy ? 'disabled' : '';
-  form.innerHTML = `${modalHeader('Remove from collection', true)}
-    <p>Remove ${count.toLocaleString()} ${count === 1 ? 'reference' : 'references'} from <strong>${escape(collection.name)}</strong>?</p>
-    ${quiet('The references stay in your library with their PDFs, notes, and highlights.')}
+  const label = count === 1 ? 'reference' : 'references';
+  const action = collection ? 'Remove' : 'Delete';
+  form.innerHTML = `${modalHeader(collection ? 'Remove from collection' : 'Delete from library', true)}
+    <p>${action} ${count.toLocaleString()} ${label} from <strong>${collection ? escape(collection.name) : 'your library and all folders'}</strong>?</p>
+    ${quiet(collection ? 'The references stay in your library with their PDFs, notes, and highlights.' : 'This permanently removes the selected references, their notes, highlights, attachment links, and project evidence. The deletion also syncs to your other devices.')}
     <footer>${button('close', 'Cancel', '', 'secondary', disabled)}
-      ${button('confirm-collection-removal', state.busy ? 'Removing…' :
-        (count === 1 ? 'Remove reference' : 'Remove references'), '', 'primary', disabled)}</footer>`;
+      ${button('confirm-reference-removal', state.busy ? (collection ? 'Removing…' : 'Deleting…') : `${action} ${label}`, '', collection ? 'primary' : 'danger-button', disabled)}</footer>`;
 }
 
 function showCitationBatch() {
@@ -2554,7 +2558,7 @@ function renderDialog() {
   }
   else if (state.dialog === 'move-folder' || state.dialog === 'delete-folder') showFolderAction();
   else if (state.dialog === 'file-selection') showCollectionFiling();
-  else if (state.dialog === 'remove-collection-selection') showCollectionRemoval();
+  else if (state.dialog === 'paper-removal') showReferenceRemoval();
   else if (state.dialog === 'citation-batch') showCitationBatch();
   else if (state.dialog === 'import-source') showImportSource();
   else if (state.dialog === 'import') showImport();
@@ -2624,11 +2628,19 @@ async function refreshLibrary() {
   noteBodyRequest = undefined;
   const restoreActive = state.ready ? null : restoreReaderSession();
   if (state.tabs.length) {
-    const byId = new Map(state.library.references.map(item => [item.id, item]));
-    for (const tab of state.tabs) {
-      tab.item = byId.get(tab.item.id) || tab.item;
-      tab.file = tab.item.attachments.find(file => file.id === tab.file.id) || tab.file;
-    }
+    const byAttachment = new Map(state.library.references.flatMap(item => item.attachments.map(file => [file.id, { item, file }])));
+    state.tabs = state.tabs.filter(tab => {
+      const match = byAttachment.get(tab.file.id);
+      if (!match) {
+        if (state.reader === tab) state.reader = null;
+        releaseReaderDocument(tab);
+        return false;
+      }
+      tab.item = match.item;
+      tab.file = match.file;
+      return true;
+    });
+    saveReaderSession();
   }
   state.ready = true;
   state.error = '';
@@ -2844,28 +2856,32 @@ async function controls(target) {
     case 'file-selection':
       openFiling([...(state.selection || [])]);
       break;
-    case 'remove-collection-selection': {
-      const collection = state.library.collections.find(row => row.id === state.filter);
-      if (!collection || !state.selection?.size) break;
-      state.collectionRemoval = { references: [...state.selection], collection };
-      openDialog(command);
+    case 'remove-collection-reference':
+    case 'remove-collection-selection':
+    case 'delete-reference':
+    case 'delete-selection': {
+      const folderOnly = command.startsWith('remove-collection');
+      const collection = folderOnly ? state.library.collections.find(row => row.id === state.filter) : null;
+      const references = command.endsWith('-selection') ? [...(state.selection || [])] : [value];
+      if (!references.length || (folderOnly && !collection)) break;
+      state.referenceRemoval = { references, collection };
+      openDialog('paper-removal');
       form.querySelector('footer [data-desktop="close"]')?.focus();
       break;
     }
-    case 'confirm-collection-removal': {
-      const { references, collection } = state.collectionRemoval;
+    case 'confirm-reference-removal': {
+      const { references, collection } = state.referenceRemoval;
       state.busy = true;
       state.dialogError = '';
       refreshDialog();
       try {
-        const count = await desktop.removeReferencesFromCollection(references, collection.id);
+        const count = collection ? await desktop.removeReferencesFromCollection(references, collection.id) : await desktop.deleteReferences(references);
         catalogRevision++;
         resetSelection();
         dialog.close();
         await refreshLibrary();
         (root.querySelector('[data-desktop="toggle-selection"]') || root.querySelector('#desktop-query'))?.focus();
-        notice(count ? `Removed ${count.toLocaleString()} ${count === 1 ? 'reference' : 'references'} from ${collection.name}.`
-          : `The selected references are already out of ${collection.name}.`);
+        notice(`${collection ? 'Removed' : 'Deleted'} ${count.toLocaleString()} ${count === 1 ? 'reference' : 'references'}${collection ? ` from ${collection.name}` : ' from the library'}.`);
       } finally {
         finishDesktopTask();
         if (dialog.open) {
@@ -3727,7 +3743,7 @@ document.addEventListener('click', event => {
   const target = event.target.closest('[data-desktop]');
   if (!target || target.disabled) return;
   if (state.busy && !['cancel-cloud', 'close', 'stop-citation-batch'].includes(target.dataset.desktop)) return;
-  const referenceTools = target.closest('.reference-tools[open]');
+  const referenceTools = target.closest('.reference-tools[open], .paper-actions[open]');
   if (referenceTools) {
     referenceTools.open = false;
     referenceTools.querySelector('summary').focus();
@@ -4628,7 +4644,7 @@ window.addEventListener('focus', () => {
 dialog.addEventListener('close', () => {
   if (dialog.open) return;
   if (state.dialog === 'bibliography-import') state.bibliographyImportDraft = null;
-  if (state.dialog === 'remove-collection-selection') state.collectionRemoval = null;
+  if (state.dialog === 'paper-removal') state.referenceRemoval = null;
   if (state.dialog === 'move-folder' || state.dialog === 'delete-folder') state.folderAction = null;
   if (state.dialog === 'edit') state.editDraft = null;
   if (state.dialog === 'export') state.exportDraft = null;

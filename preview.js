@@ -82,13 +82,10 @@ function paperRows(items) {
 }
 function paperHero() {
   const recent = papers.find(item => item.id === state.recent) || papers[0];
-  return `<section class="continue">
-    <div class="continue-text">
-      <p>Continue reading</p><h2>${recent.title}</h2><span>${recent.authors} · ${recent.year}</span>
-      ${action('open', 'Resume reading', 'arrow', 'resume', `data-value="${recent.id}" data-page="${state.lastPages[recent.id] || 1}"`)}
-    </div>
-    <div class="cover-art" aria-hidden="true"><div class="cover-copy"><div>${recent.journal}</div><b>${recent.title}</b><span>${recent.authors}</span><div class="cover-figure"><i></i><i></i><i></i><i></i></div></div></div>
-  </section>`;
+  return `<button type="button" class="continue continue-action" data-action="open" data-value="${recent.id}" data-page="${state.lastPages[recent.id] || 1}" aria-label="Resume reading">
+    <span class="continue-text"><span class="continue-label">Continue reading</span><span class="continue-title">${recent.title}</span><span class="continue-byline">${recent.authors} · ${recent.year}</span></span>
+    <span class="cover-art" aria-hidden="true"><span class="cover-copy"><span class="cover-journal">${recent.journal}</span><b>${recent.title}</b><span>${recent.authors}</span><span class="cover-figure"><i></i><i></i><i></i><i></i></span></span></span>
+  </button>`;
 }
 function inspector(item) {
   if (!item) return `<aside class="inspector" aria-label="Reference details">

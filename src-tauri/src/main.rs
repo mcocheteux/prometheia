@@ -304,6 +304,11 @@ async fn undo_folder_move(
 }
 
 #[tauri::command]
+async fn delete_references(directory: State<'_, DataDirectory>, references: Vec<String>) -> Result<usize, String> {
+    run(directory, move |library| library.delete_references(&references)).await
+}
+
+#[tauri::command]
 async fn remove_references_from_collection(
     directory: State<'_, DataDirectory>,
     references: Vec<String>,
@@ -958,6 +963,7 @@ fn main() {
             move_references_between_collections,
             undo_folder_move,
             remove_references_from_collection,
+            delete_references,
             reader::open_reader_pdf,
             reader::read_reader_pdf_range,
             add_local_pdfs,

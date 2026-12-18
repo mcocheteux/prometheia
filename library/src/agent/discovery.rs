@@ -895,9 +895,42 @@ fn doi_excerpt(text: &str, doi: &str) -> Option<String> {
     None
 }
 
-// The whole-library paper map scans DOI-bearing indexed pages once, rather than
-// running one related-paper lookup per reference. It stays local and preserves
-// the attachment and physical page of every first verified match.
+// OpenAlex and DOI providers use the arXiv DOI even when a Zotero record only has an arXiv URL.
+fn arxiv_doi(value: &str) -> Option<String> {
+    let lower = value.trim().to_ascii_lowercase();
+    let mut id = lower.as_str();
+    for prefix in ["https://arxiv.org/abs/", "http://arxiv.org/abs/", "https://arxiv.org/pdf/", "http://arxiv.org/pdf/", "https://export.arxiv.org/abs/", "arxiv:", "10.48550/arxiv."] {
+        if let Some(rest) = id.strip_prefix(prefix) { id = rest; break; }
+    }
+    id = id.split(['?', '#']).next()?.trim().trim_end_matches(".pdf");
+    if let Some((base, version)) = id.rsplit_once('v') {
+        if !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit()) { id = base; }
+    }
+    let modern = id.split_once('.').is_some_and(|(month, number)| {
+        month.len() == 4 && month.bytes().all(|b| b.is_ascii_digit()) &&
+            (4..=5).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit())
+    });
+    let legacy = id.split_once('/').is_some_and(|(archive, number)| {
+        !archive.is_empty() && archive.bytes().all(|b| b.is_ascii_lowercase() || matches!(b, b'-' | b'.')) &&
+            number.len() == 7 && number.bytes().all(|b| b.is_ascii_digit())
+    });
+    (modern || legacy).then(|| format!("10.48550/arxiv.{id}"))
+}
+
+fn page_arxiv_dois(text: &str) -> Vec<String> {
+    let lower = text.to_ascii_lowercase();
+    let mut ids = Vec::new();
+    for marker in ["arxiv:", "arxiv.org/abs/", "arxiv.org/pdf/"] {
+        for (start, _) in lower.match_indices(marker) {
+            let tail = lower[start + marker.len()..].trim_start();
+            let candidate = tail.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '?' | '#')).next().unwrap_or("");
+            if let Some(doi) = arxiv_doi(candidate.trim_end_matches(DOI_TRAILING_PUNCTUATION)) { ids.push(doi); }
+        }
+    }
+    ids
+}
+
+// Scan identifier-bearing indexed pages once, retaining the attachment and physical page of the first match.
 impl crate::Library {
     pub fn citation_map(&self, collection: Option<&str>) -> Result<CitationMap> {
         let mut connection = self.connect()?;
@@ -910,7 +943,7 @@ impl crate::Library {
                 LEFT JOIN merged_refs ON merged_refs.alias=m.reference_id WHERE m.collection_id=?1
             ))";
         let mut metadata = tx.prepare(&format!(
-            "SELECT r.id,r.title,r.authors,json_extract(r.fields,'$.DOI') FROM refs r
+            "SELECT r.id,r.title,r.authors,json_extract(r.fields,'$.DOI'),json_extract(r.fields,'$.url'),json_extract(r.fields,'$.archiveID') FROM refs r
              WHERE r.id IN ({SCOPE}) ORDER BY r.id"
         ))?;
         let mut rows = metadata.query([collection])?;
@@ -919,9 +952,17 @@ impl crate::Library {
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let doi: Option<String> = row.get(3)?;
-            let doi = doi.as_deref().and_then(valid_doi);
-            if let Some(doi) = &doi {
-                by_doi.entry(doi.clone()).or_default().push(id.clone());
+            let url: Option<String> = row.get(4)?;
+            let archive_id: Option<String> = row.get(5)?;
+            let arxiv = doi.as_deref().and_then(|value| value.to_ascii_lowercase().contains("10.48550/arxiv.").then(|| arxiv_doi(value)).flatten())
+                .or_else(|| url.as_deref().filter(|url| url.contains("arxiv.org/")).and_then(arxiv_doi))
+                .or_else(|| archive_id.as_deref().and_then(arxiv_doi));
+            let saved_doi = doi.as_deref().and_then(valid_doi);
+            let doi = if saved_doi.as_deref().is_some_and(|doi| doi.starts_with("10.48550/arxiv.")) {
+                arxiv.clone().or_else(|| saved_doi.clone())
+            } else { saved_doi.clone().or_else(|| arxiv.clone()) };
+            for alias in [saved_doi, arxiv, doi.clone()].into_iter().flatten().collect::<BTreeSet<_>>() {
+                by_doi.entry(alias).or_default().push(id.clone());
             }
             papers.push(CitationMapPaper {
                 id,
@@ -953,14 +994,15 @@ impl crate::Library {
              FROM pdf_page_text p JOIN eligible e ON e.digest=p.digest
              WHERE pdf_page_text MATCH ?2 ORDER BY p.rowid,e.source"
         ))?;
-        let mut rows = pages.query(params![collection, r#"text: "10""#])?;
+        let mut rows = pages.query(params![collection, r#"text: "10" OR text: "arxiv""#])?;
         let mut seen = BTreeSet::new();
         while let Some(row) = rows.next()? {
             let source: String = row.get(0)?;
             let attachment: String = row.get(1)?;
             let page: u32 = row.get(2)?;
             let text: String = row.get(3)?;
-            for (candidate, _) in page_dois(&text) {
+            let arxiv = page_arxiv_dois(&text);
+            for candidate in page_dois(&text).map(|(doi, _)| doi).chain(arxiv.iter().map(String::as_str)) {
                 let Some((_, targets)) = matching_doi(candidate, &by_doi) else { continue };
                 // A paper's own DOI (including duplicate records with that DOI) is not a citation.
                 if targets.contains(&source) {

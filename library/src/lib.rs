@@ -1162,6 +1162,39 @@ impl Library {
         Ok(removed)
     }
 
+    /// Delete selected references together with their merged aliases and dependent reading records.
+    /// Immutable PDF objects are retained because another reference or backup may use them.
+    pub fn delete_references(&self, references: &[String]) -> Result<usize> {
+        if references.is_empty() {
+            return Err(Error::Invalid("Select references to delete.".into()));
+        }
+        let encoded = serde_json::to_string(references)?;
+        let mut connection = self.connect()?;
+        let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let missing: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM json_each(?1) j LEFT JOIN refs r ON r.id=j.value WHERE r.id IS NULL)",
+            [&encoded], |row| row.get(0),
+        )?;
+        if missing { return Err(Error::Invalid("A selected reference is no longer in the library.".into())); }
+        let count: usize = tx.query_row(&format!("{COLLECTION_REFERENCE_SELECTION} SELECT count(*) FROM selected"), [&encoded], |row| row.get(0))?;
+        tx.execute_batch("CREATE TEMP TABLE delete_ids(id TEXT PRIMARY KEY);")?;
+        tx.execute(&format!("{COLLECTION_REFERENCE_SELECTION} INSERT INTO delete_ids SELECT id FROM selected UNION SELECT alias FROM merged_refs WHERE keeper IN (SELECT id FROM selected)"), [&encoded])?;
+        tx.execute_batch("INSERT OR IGNORE INTO deleted_references SELECT id FROM delete_ids;
+            CREATE TEMP TABLE delete_attachments AS SELECT id FROM attachments WHERE reference_id IN (SELECT id FROM delete_ids);
+            CREATE TEMP TABLE delete_notes AS SELECT id FROM notes WHERE reference_id IN (SELECT id FROM delete_ids) OR attachment_id IN (SELECT id FROM delete_attachments);
+            DELETE FROM annotation_edits WHERE annotation_id IN (SELECT id FROM annotations WHERE attachment_id IN (SELECT id FROM delete_attachments));
+            DELETE FROM annotations WHERE attachment_id IN (SELECT id FROM delete_attachments);
+            DELETE FROM note_edits WHERE note_id IN (SELECT id FROM delete_notes);
+            DELETE FROM notes WHERE id IN (SELECT id FROM delete_notes);
+            DELETE FROM attachments WHERE id IN (SELECT id FROM delete_attachments);
+            DELETE FROM creator_details WHERE reference_id IN (SELECT id FROM delete_ids);
+            DELETE FROM memberships WHERE reference_id IN (SELECT id FROM delete_ids);
+            DELETE FROM refs WHERE id IN (SELECT id FROM delete_ids);
+            DROP TABLE delete_notes; DROP TABLE delete_attachments; DROP TABLE delete_ids;")?;
+        tx.commit()?;
+        Ok(count)
+    }
+
     pub fn move_references_between_collections(
         &self, references: &[String], source: &str, destination: &str,
     ) -> Result<usize> {

@@ -805,6 +805,7 @@ def check_paper_citation_map(browser, url, width):
           edges: [{from:'ref',to:'second',attachment_id:'pdf',page:1}],
           indexed_papers: 1,
           openalex_checked: args.enrich ? 3 : 0,
+          openalex_matched: args.enrich ? 3 : 0,
           openalex_eligible: 3,
           openalex_edges: args.enrich ? [{from:'ref',to:'second',work_id:'W1'},{from:'second',to:'third',work_id:'W2'}] : []
         };
@@ -824,7 +825,7 @@ def check_paper_citation_map(browser, url, width):
     graph=page.get_by_role("region", name="Paper citation map")
     expect(graph.locator("[data-map-node]")).to_have_count(3)
     expect(graph.locator("[data-map-from][marker-end]")).to_have_count(1)
-    expect(page.get_by_text("1 of 3 papers indexed · 1 DOI link")).to_be_visible()
+    expect(page.get_by_text("1 of 3 papers indexed · 1 PDF identifier link")).to_be_visible()
     expect(page.get_by_role("button", name="Index PDFs", exact=True)).to_be_visible()
     expect(page.get_by_role("region", name="Selected paper")).to_be_hidden()
     graph.get_by_role("button", name="Calibration study", exact=True).click()
@@ -1077,7 +1078,7 @@ def check_continue_reading_preview(browser, url):
             assert dominant_color(cover) == "green"
             page.locator('.paper-row[data-value="ref"]').click()
             assert dominant_color(inspector) == "red"
-            page.get_by_role("button", name="Open saved PDF page").click()
+            page.locator("[data-reading-preview]").click()
             page.wait_for_function("window.pdfLoads.length === 1")
             page.evaluate("window.finishPdf()")
             rendered = page.locator('.pdf-page[data-painted="true"]')
@@ -1582,6 +1583,71 @@ def check_collection_removal(browser, url, width):
     if width <= 940:
         page.get_by_role("button", name="Reference details", exact=True).click()
     expect(page.get_by_role("button", name="Calibration PDF", exact=True)).to_be_visible()
+    page.close()
+
+
+def check_reference_deletion(browser, url):
+    page = browser.new_page(viewport={"width": 1360, "height": 800})
+    page.add_init_script(FIXTURE + """
+      (() => {
+        const invoke = window.__TAURI_INTERNALS__.invoke;
+        let removed = false;
+        const deleted = new Set();
+        window.deletionRequests = [];
+        window.singleRemovalRequests = [];
+        window.__TAURI_INTERNALS__.invoke = async (name, args) => {
+          if (name === 'remove_references_from_collection') {
+            window.singleRemovalRequests.push(args);
+            removed = true;
+            return args.references.length;
+          }
+          if (name === 'delete_references') {
+            window.deletionRequests.push(args.references);
+            args.references.forEach(id => deleted.add(id));
+            return args.references.length;
+          }
+          const response = await invoke(name, args);
+          if (name === 'library_snapshot') {
+            const base = response.references[0];
+            response.references.push({...base, id:'other', title:'Other paper', attachments:[], annotations:[]});
+            if (removed) base.collections = [];
+            response.references = response.references.filter(row => !deleted.has(row.id));
+          }
+          return response;
+        };
+      })();
+    """)
+    page.goto(url)
+    nav = page.get_by_role("complementary", name="Library navigation")
+    nav.get_by_role("button", name="Calibration", exact=True).click()
+    page.locator('.paper-row[data-value="ref"]').click()
+    page.locator('.paper-actions > summary').click()
+    page.get_by_role("button", name="Remove from folder").click()
+    dialog = page.get_by_role("dialog", name="Remove from collection")
+    dialog.get_by_role("button", name="Remove reference").click()
+    expect(page.locator('.paper-row[data-value="ref"]')).to_have_count(0)
+    nav.get_by_role("button", name="Library", exact=True).click()
+    expect(page.locator('.paper-row[data-value="ref"]')).to_be_visible()
+    page.locator('.paper-row[data-value="ref"]').click()
+    page.locator('.paper-actions > summary').click()
+    page.get_by_role("button", name="Delete from library").click()
+    dialog = page.get_by_role("dialog", name="Delete from library")
+    expect(dialog.get_by_role("button", name="Cancel")).to_be_focused()
+    dialog.get_by_role("button", name="Cancel").click()
+    assert page.evaluate("window.deletionRequests") == []
+    page.locator('.paper-actions > summary').click()
+    page.get_by_role("button", name="Delete from library").click()
+    dialog.get_by_role("button", name="Delete reference").click()
+    expect(page.locator('.paper-row[data-value="ref"]')).to_have_count(0)
+    expect(page.locator('.paper-row[data-value="other"]')).to_be_visible()
+    page.get_by_role("button", name="Select", exact=True).click()
+    deletion = page.get_by_role("button", name="Delete from library", exact=True)
+    expect(deletion).to_be_disabled()
+    page.get_by_role("checkbox", name="Select all results").check()
+    deletion.click()
+    dialog.get_by_role("button", name="Delete reference").click()
+    expect(page.locator('.paper-row')).to_have_count(0)
+    assert page.evaluate("window.deletionRequests") == [["ref"], ["other"]]
     page.close()
 
 
@@ -2669,6 +2735,8 @@ def main():
             print(f"Collection removal passed at {width}px")
             check_formatted_bibliography(browser, url, width)
             print(f"Formatted bibliography passed at {width}px")
+        check_reference_deletion(browser, url)
+        print("Single folder removal, confirmed library deletion and bulk deletion passed")
         check_github_repository(browser, url)
         print("GitHub repository button passed")
         print(browser.version)

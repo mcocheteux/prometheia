@@ -321,7 +321,9 @@ impl Library {
             (heads[0].clone(), None)
         } else {
             let bytes = serde_json::to_vec(&Revision {
-                schema: if merged.has_zotero_removals()
+                schema: if merged.has_reference_removals() || heads.iter().any(|id| graph[id].schema == 3) {
+                    3
+                } else if merged.has_zotero_removals()
                     || heads.iter().any(|id| graph[id].schema == 2)
                 {
                     2
@@ -442,7 +444,8 @@ fn read_revisions(storage: &Storage, library: &Path) -> Result<BTreeMap<String, 
             }
         };
         let revision: Revision = serde_json::from_slice(&bytes)?;
-        if !matches!(revision.schema, 1 | 2)
+        if !matches!(revision.schema, 1 | 2 | 3)
+            || (revision.schema < 3 && revision.catalog.has_reference_removals())
             || (revision.schema == 1 && revision.catalog.has_zotero_removals())
             || revision.parents.iter().any(|parent| !digest_name(parent))
         {

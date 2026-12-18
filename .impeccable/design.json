@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-18T13:42:30.407306+00:00",
+  "generatedAt": "2026-12-18T13:56:43.711801+00:00",
   "title": "Design System: Prometheia",
   "extensions": {
     "colorMeta": {
@@ -454,8 +454,8 @@
       "kind": "card",
       "refersTo": "continue-reading",
       "description": "The signature reading card uses theme rays and editorial title typography.",
-      "html": "<article class=\"ds-continue\"><p>Continue reading</p><h2>Camera calibration under changing viewpoints</h2><span>Martin et al.</span><button class=\"ds-resume\">Resume reading →</button></article>",
-      "css": ".ds-continue{font-family:\"DM Sans\",system-ui,sans-serif;display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:4px 14px;min-height:104px;padding:14px 16px;border:1px solid #dce5ff;border-radius:12px;background:linear-gradient(90deg,#f3f6ff 62%,transparent 94%),repeating-conic-gradient(from 224deg at 93% 120%,#385eac29 0deg .7deg,transparent .7deg 17deg),radial-gradient(ellipse at 88% 100%, #d8e2ff, #ecf1ff 66%, #f3f6ff);color:#141622}.ds-continue p{margin:0;color:#1d38b4;font-size:.76rem;font-weight:600;grid-column:1}.ds-continue h2{margin:5px 0 4px;font-family:\"DM Serif Text\",Georgia,serif;font-weight:400;font-size:1.18rem;line-height:1.22;grid-column:1;letter-spacing:-.025em}.ds-continue span{color:#4b5680;font-size:.77rem;grid-column:1}.ds-resume{display:block;grid-column:2;grid-row:1/span 3;align-self:center;min-height:33px;padding:0 13px;border:0;border-radius:10px;background:#fff;color:#1d38b4;font:680 .85rem \"DM Sans\",system-ui,sans-serif;cursor:pointer}.ds-resume:hover,.ds-resume:active{background:#eaf0ff}.ds-resume:focus-visible{outline:2px solid #2448df;outline-offset:3px}"
+      "html": "<button class=\"ds-continue\" aria-label=\"Resume reading\"><span>Continue reading</span><strong>Camera calibration under changing viewpoints</strong><small>Martin et al.</small></button>",
+      "css": ".ds-continue{font-family:\"DM Sans\",system-ui,sans-serif;display:grid;grid-template-columns:minmax(0,1fr);gap:4px 14px;min-height:104px;padding:14px 16px;border:1px solid #dce5ff;border-radius:12px;background:linear-gradient(90deg,#f3f6ff 62%,transparent 94%),repeating-conic-gradient(from 224deg at 93% 120%,#385eac29 0deg .7deg,transparent .7deg 17deg),radial-gradient(ellipse at 88% 100%, #d8e2ff, #ecf1ff 66%, #f3f6ff);color:#141622;text-align:left;width:100%;cursor:pointer}.ds-continue > span{margin:0;color:#1d38b4;font-size:.76rem;font-weight:600;grid-column:1}.ds-continue strong{margin:5px 0 4px;font-family:\"DM Serif Text\",Georgia,serif;font-weight:400;font-size:1.18rem;line-height:1.22;grid-column:1;letter-spacing:-.025em}.ds-continue small{color:#4b5680;font-size:.77rem;grid-column:1}.ds-continue:hover{border-color:#9bb2f4}.ds-continue:focus-visible{outline:2px solid #2448df;outline-offset:3px}"
     },
     {
       "name": "Reader tab",

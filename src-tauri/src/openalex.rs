@@ -20,6 +20,8 @@ struct CachedWork {
     checked: u64,
     id: Option<String>,
     references: Vec<String>,
+    #[serde(default)]
+    checked_aliases: bool,
 }
 
 type CitationCache = BTreeMap<String, CachedWork>;
@@ -30,6 +32,7 @@ pub struct EnrichedCitationMap {
     local: CitationMap,
     openalex_edges: Vec<OpenAlexEdge>,
     openalex_checked: usize,
+    openalex_matched: usize,
     openalex_eligible: usize,
     openalex_message: Option<String>,
 }
@@ -61,15 +64,26 @@ fn citation_records(payload: &Value, requested: &[String], checked: u64) -> Resu
     let records = payload["results"].as_array().ok_or("OpenAlex returned incomplete citation metadata.")?;
     let mut cache = CitationCache::new();
     for record in records {
-        let Some(doi) = record["doi"].as_str().and_then(|value| identifier(value).ok()) else { continue };
-        if !requested.contains(&doi) { continue; }
         let Some(id) = record["id"].as_str().and_then(work_id) else { continue };
         let Some(references) = record["referenced_works"].as_array() else { return Err("OpenAlex returned an incomplete reference list.".into()) };
-        let references = references.iter().filter_map(|value| value.as_str().and_then(work_id).map(str::to_owned)).collect();
-        cache.insert(doi, CachedWork { checked, id: Some(id.to_owned()), references });
+        let references: Vec<_> = references.iter().filter_map(|value| value.as_str().and_then(work_id).map(str::to_owned)).collect();
+        let mut aliases = BTreeSet::new();
+        for candidate in std::iter::once(&record["doi"]).chain(record["locations"].as_array().into_iter().flatten().map(|location| &location["doi"])) {
+            if let Some(doi) = candidate.as_str().and_then(|value| identifier(value).ok()) { aliases.insert(doi); }
+        }
+        if let Some(arxiv) = record["ids"]["arxiv"].as_str() {
+            let id = arxiv.strip_prefix("https://arxiv.org/abs/").or_else(|| arxiv.strip_prefix("http://arxiv.org/abs/")).unwrap_or(arxiv);
+            if let Ok(doi) = identifier(&format!("10.48550/arxiv.{id}")) { aliases.insert(doi); }
+        }
+        for doi in aliases.into_iter().filter(|doi| requested.contains(doi)) {
+            let work = CachedWork { checked, id: Some(id.to_owned()), references: references.clone(), checked_aliases: true };
+            cache.entry(doi).and_modify(|previous| {
+                if previous.id != work.id { previous.id = None; previous.references.clear(); }
+            }).or_insert(work);
+        }
     }
     for doi in requested {
-        cache.entry(doi.clone()).or_insert_with(|| CachedWork { checked, id: None, references: Vec::new() });
+        cache.entry(doi.clone()).or_insert_with(|| CachedWork { checked, id: None, references: Vec::new(), checked_aliases: true });
     }
     Ok(cache)
 }
@@ -103,10 +117,10 @@ pub fn enrich_citation_map(local: CitationMap, directory: &Path, enrich: bool) -
         if let Ok(_writer) = CITATION_CACHE_WRITE.try_lock() {
             cache = load_cache(&path);
             let checked = now();
-            let pending: Vec<_> = dois.iter().filter(|doi| cache.get(*doi).is_none_or(|work| checked.saturating_sub(work.checked) >= CACHE_EXPIRY_SECONDS)).cloned().collect();
+            let pending: Vec<_> = dois.iter().filter(|doi| cache.get(*doi).is_none_or(|work| (!work.checked_aliases && work.id.is_none()) || checked.saturating_sub(work.checked) >= CACHE_EXPIRY_SECONDS)).cloned().collect();
             for group in pending.chunks(40) {
                 let filters = group.iter().map(|doi| format!("https://doi.org/{doi}")).collect::<Vec<_>>().join("|");
-                let url = format!("{API}/works?filter={}&per_page={}&select=id,doi,referenced_works", encoded(&format!("doi:{filters}")), group.len());
+                let url = format!("{API}/works?filter={}&per_page=100&select=id,doi,ids,locations,referenced_works", encoded(&format!("doi:{filters}")));
                 let result = doi_payload(&url, "OpenAlex").and_then(|payload| {
                     citation_records(&payload.ok_or("OpenAlex returned no results page.")?, group, checked)
                 });
@@ -123,8 +137,9 @@ pub fn enrich_citation_map(local: CitationMap, directory: &Path, enrich: bool) -
         }
     }
     let openalex_checked = dois.iter().filter(|doi| cache.contains_key(*doi)).count();
+    let openalex_matched = dois.iter().filter(|doi| cache.get(*doi).is_some_and(|work| work.id.is_some())).count();
     let openalex_edges = citation_edges(&local, &cache);
-    EnrichedCitationMap { local, openalex_edges, openalex_checked, openalex_eligible: dois.len(), openalex_message: message }
+    EnrichedCitationMap { local, openalex_edges, openalex_checked, openalex_matched, openalex_eligible: dois.len(), openalex_message: message }
 }
 
 pub fn citation_count(doi: &str) -> Result<Option<u32>, String> {
@@ -306,6 +321,18 @@ fn text(value: &Value, limit: usize) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn citation_records_match_preprint_doi_to_published_work() {
+        let requested = vec!["10.48550/arxiv.2305.18290".to_owned(), "10.1234/target".to_owned()];
+        let cache = citation_records(&json!({"results":[
+            {"id":"https://openalex.org/W1","doi":"https://doi.org/10.1234/published", "ids":{"arxiv":"https://arxiv.org/abs/2305.18290"}, "locations":[{"doi":"https://doi.org/10.48550/arXiv.2305.18290"}],"referenced_works":["https://openalex.org/W2"]},
+            {"id":"https://openalex.org/W2","doi":"https://doi.org/10.1234/target","referenced_works":[]}
+        ]}), &requested, now()).unwrap();
+        assert_eq!(cache[&requested[0]].id.as_deref(), Some("W1"));
+        assert_eq!(cache[&requested[0]].references, ["W2"]);
+        assert!(cache[&requested[0]].checked_aliases);
+    }
 
     #[test]
     fn citation_cache_matches_scoped_ids_persists_and_ignores_external_references() {
