@@ -735,6 +735,9 @@ def check_context_menus(browser, url):
     deletion = page.get_by_role('dialog', name='Delete from library')
     expect(deletion).to_be_visible()
     deletion.get_by_role('button', name='Cancel').click()
+    expect(deletion).to_be_hidden()
+    row.focus()
+    expect(row).to_be_focused()
     row.press('Shift+F10')
     expect(menu).to_be_visible()
     page.keyboard.press('Escape')
@@ -772,6 +775,111 @@ def check_context_menus(browser, url):
     highlight = page.get_by_role('dialog', name='Add highlight')
     assert 'fixture' in highlight.get_by_label('Selected text').input_value()
     page.keyboard.press('Escape')
+    page.close()
+
+
+def check_direct_selection(browser, url):
+    page = browser.new_page(viewport={"width": 1360, "height": 800})
+    page.add_init_script(FIXTURE + """
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      window.batchRequests = [];
+      window.__TAURI_INTERNALS__.invoke = async (name, args) => {
+        if (name === 'file_references' || name === 'move_references_between_collections' || name === 'delete_references') {
+          window.batchRequests.push({name, args});
+          if (name === 'move_references_between_collections') return {changed:args.references.length};
+          return args.references.length;
+        }
+        const result = await invoke(name,args);
+        if (name === 'library_snapshot') {
+          const base = result.references[0];
+          base.fields.date = '2026';
+          result.collections.push({id:'destination',name:'Destination',library:'Fixture'});
+          for (const [id, title, year] of [['b','Second paper','2025'],['c','Third paper','2024'],['d','Fourth paper','2023']]) {
+            result.references.push({...base,id,title,fields:{date:year},attachments:[],annotations:[]});
+          }
+        }
+        return result;
+      };
+    """)
+    page.goto(url)
+    nav = page.get_by_role('complementary', name='Library navigation')
+    nav.get_by_role('button', name='Calibration',exact=True).click()
+    rows = page.locator('.paper-row')
+    expect(rows).to_have_count(4)
+    expect(page.get_by_role('button',name='Select',exact=True)).to_have_count(0)
+    expect(page.get_by_role('button',name='PDF text',exact=True)).to_have_count(0)
+    def selected(ids):
+        expect(page.locator('.paper-row[aria-pressed="true"]')).to_have_count(len(ids))
+        assert set(page.locator('.paper-row[aria-pressed="true"]').evaluate_all('rows => rows.map(row=>row.dataset.value)')) == set(ids)
+    rows.nth(0).click()
+    rows.nth(2).click(modifiers=['Control'])
+    selected(['ref','c'])
+    expect(page.locator('[data-select-reference]')).to_have_count(0)
+    rows.nth(2).click(modifiers=['Control'])
+    selected(['ref'])
+    rows.nth(0).click()
+    rows.nth(2).click(modifiers=['Shift'])
+    selected(['ref','b','c'])
+    rows.nth(1).click(button='right')
+    menu = page.get_by_role('menu',name='3 papers selected')
+    expect(menu).to_be_visible()
+    menu.get_by_role('menuitem',name='Move papers').click()
+    filing = page.get_by_role('dialog',name='File from Calibration')
+    expect(filing.get_by_label('Action')).to_have_value('move')
+    filing.get_by_label('Destination').select_option('destination')
+    expect(filing.get_by_role('button',name='Move papers')).to_be_enabled()
+    filing.get_by_role('button',name='Cancel').click()
+    selected(['ref','b','c'])
+    rows.nth(1).click(button='right')
+    menu.get_by_role('menuitem',name='File papers').click()
+    expect(filing.get_by_label('Action')).to_have_value('add')
+    filing.get_by_label('Destination').select_option('destination')
+    filing.get_by_role('button',name='Add to folder').click()
+    expect(filing).to_be_hidden()
+    request=page.evaluate('window.batchRequests[0]')
+    assert request['name']=='file_references'
+    assert set(request['args']['references'])=={'ref','b','c'}
+    rows.nth(0).click()
+    rows.nth(2).click(modifiers=['Shift'])
+    rows.nth(1).click(button='right')
+    page.get_by_role('menu',name='3 papers selected').get_by_role('menuitem',name='Move papers').click()
+    filing.get_by_label('Destination').select_option('destination')
+    filing.get_by_role('button',name='Move papers').click()
+    expect(filing).to_be_hidden()
+    moved=page.evaluate('window.batchRequests[1]')
+    assert moved['name']=='move_references_between_collections'
+    assert set(moved['args']['references'])=={'ref','b','c'}
+    assert moved['args']['source']=='calibration' and moved['args']['destination']=='destination'
+    rows.nth(0).click()
+    rows.nth(3).click(modifiers=['Shift'])
+    selected(['ref','b','c','d'])
+    rows.nth(0).click(button='right')
+    menu=page.get_by_role('menu',name='4 papers selected')
+    menu.get_by_role('menuitem',name='Delete from library').click()
+    deletion = page.get_by_role('dialog',name='Delete from library')
+    expect(deletion.get_by_text('Delete 4 references from',exact=False)).to_be_visible()
+    deletion.get_by_role('button',name='Cancel').click()
+    selected(['ref','b','c','d'])
+    rows.nth(0).click(button='right')
+    page.get_by_role('menu',name='4 papers selected').get_by_role('menuitem',name='Delete from library').click()
+    deletion.get_by_role('button',name='Delete references').click()
+    expect(deletion).to_be_hidden()
+    deleted=page.evaluate('window.batchRequests[2]')
+    assert deleted['name']=='delete_references' and set(deleted['args']['references'])=={'ref','b','c','d'}
+    rows.nth(0).click()
+    rows.nth(0).press('Control+a')
+    selected(['ref','b','c','d'])
+    rows.nth(0).press('Escape')
+    selected(['ref'])
+    rows.nth(0).press('Shift+ArrowDown')
+    selected(['ref','b'])
+    rows.nth(3).click(button='right')
+    expect(page.get_by_role('menu',name='Paper actions')).to_be_visible()
+    selected(['d'])
+    page.keyboard.press('Escape')
+    page.locator('#desktop-query').fill('fixture')
+    expect(page.get_by_role('region',name='PDF text results')).to_be_visible()
+    expect(page.get_by_role('button',name='PDF text',exact=True)).to_have_count(0)
     page.close()
 
 
@@ -1695,7 +1803,8 @@ def check_collection_removal(browser, url, width):
     else:
         collection.click()
     expect(page.get_by_role("heading", name="Calibration", exact=True)).to_be_visible()
-    page.get_by_role("button", name="Select", exact=True).click()
+    page.locator(".reference-tools summary").click()
+    page.get_by_role("button", name="Select papers", exact=True).click()
     remove = page.get_by_role("button", name="Remove from collection", exact=True)
     expect(remove).to_be_disabled()
     page.get_by_role("textbox", name="Search your library").fill("study")
@@ -1792,7 +1901,8 @@ def check_reference_deletion(browser, url):
     dialog.get_by_role("button", name="Delete reference").click()
     expect(page.locator('.paper-row[data-value="ref"]')).to_have_count(0)
     expect(page.locator('.paper-row[data-value="other"]')).to_be_visible()
-    page.get_by_role("button", name="Select", exact=True).click()
+    page.locator(".reference-tools summary").click()
+    page.get_by_role("button", name="Select papers", exact=True).click()
     deletion = page.get_by_role("button", name="Delete from library", exact=True)
     expect(deletion).to_be_disabled()
     page.get_by_role("checkbox", name="Select all results").check()
@@ -1837,7 +1947,8 @@ def check_formatted_bibliography(browser, url, width):
       })();
     """)
     page.goto(url)
-    page.get_by_role("button", name="Select", exact=True).click()
+    page.locator(".reference-tools summary").click()
+    page.get_by_role("button", name="Select papers", exact=True).click()
     page.get_by_role("checkbox", name="Select all results").check()
     opener = page.get_by_role("button", name="Export selection")
     dialog = page.get_by_role("dialog", name="Export references")
@@ -2296,8 +2407,8 @@ def check_stale_pdf_hit(browser, url, return_to_original_page=False):
       };
     """)
     page.goto(url)
-    page.get_by_role("button", name="PDF text", exact=True).click()
     page.locator("#desktop-query").fill("fixture")
+    page.get_by_role("button", name="View all pages", exact=True).click()
     hit = page.locator('[data-desktop="open-pdf-hit"]')
     hit.click()
     page.wait_for_function("typeof window.finishPdf === 'function'")
@@ -2899,6 +3010,8 @@ def main():
             print(f"Collection removal passed at {width}px")
             check_formatted_bibliography(browser, url, width)
             print(f"Formatted bibliography passed at {width}px")
+        check_direct_selection(browser, url)
+        print("Direct multi-paper selection, batch filing and contextual actions passed")
         check_context_menus(browser, url)
         print("Context menus, keyboard navigation, folder rename, PDF copy and highlight passed")
         check_reference_deletion(browser, url)

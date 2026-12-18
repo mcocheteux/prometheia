@@ -65,7 +65,7 @@ const starWrites = new Set();
 const state = {
   library: { references: [], collections: [] }, filter: 'library', selected: null, query: '', searchOrigin: null,
   rawReferences: [],
-  selection: null, selectionAnchor: null,
+  selection: null, selectionAnchor: null, selectionChecks: false,
   group: null,
   research: { inbox: [], merged: {}, searches: [], projects: [] },
   project: null, projectContent: { project: null, clips: [], evidence: [] },
@@ -395,7 +395,7 @@ function libraryView() {
   const searchLabel = pdf ? 'Search PDF text' : state.filter === 'recent' ? 'Search recently opened' : 'Search your library';
   const top = `<header class="topbar${pdf ? ' topbar--pdf' : ''}"><div class="library-search-controls"><label class="search">${icon('search')}<input id="desktop-query" type="text"
       aria-label="${searchLabel}" aria-keyshortcuts="/ Control+K Meta+K"
-      placeholder="${supportsUnifiedSearch() ? 'Search papers and PDF text' : searchLabel}" value="${escape(state.query)}"><kbd>/</kbd></label>${button(pdf ? 'search-papers-mode' : 'search-pdf-mode', pdf ? 'All results' : 'PDF text', '', 'secondary small-button search-mode')}</div>
+      placeholder="${supportsUnifiedSearch() ? 'Search papers and PDF text' : searchLabel}" value="${escape(state.query)}"><kbd>/</kbd></label>${pdf ? button('search-papers-mode', 'All results', 'back', 'secondary small-button search-mode') : ''}</div>
       ${pdf ? '' : `<div class="top-actions">${button('import', 'Import', 'import')}${button('add', 'Add', 'plus', 'primary')}</div>`}</header>`;
   if (special) {
     const content = pdf ? pdfResults(state, saved, collections) : state.filter === 'duplicates' ? duplicatesView(duplicatePairs(state.library.references)) :
@@ -414,8 +414,9 @@ function libraryView() {
 function referenceList(heading, items, saved) {
   const { start, end, rows } = referencePage(items, state.selected);
   const selecting = state.selection !== null;
+  const showCheckboxes = selecting && state.selectionChecks;
   const rowTabStop = (rows.find(row => row.id === state.selected) || rows[0])?.id;
-  if (state.selection?.size) {
+  if (state.selection) {
     const visibleIds = new Set(items.map(item => item.id));
     for (const id of state.selection) if (!visibleIds.has(id)) state.selection.delete(id);
     if (!visibleIds.has(state.selectionAnchor)) state.selectionAnchor = null;
@@ -471,13 +472,14 @@ function referenceList(heading, items, saved) {
           <summary class="secondary small-button" aria-label="Reference actions" title="Reference actions">${icon('more', 17)} Actions</summary>
           <div class="library-tools-panel">
             ${canBrowseGroups ? button('group-browse', 'Explore groups', 'graph', 'nav-link') : ''}
+            ${items.length ? button('select-papers', 'Select papers', 'check', 'nav-link') : ''}
+            ${items.length ? button('select-all-papers', 'Select all results', 'check', 'nav-link') : ''}
+            ${supportsUnifiedSearch() ? button('search-pdf-mode', 'PDF search options', 'search', 'nav-link') : ''}
             ${items.some(isBibliographyReference) ? button('export-bibliography', 'Export references', 'import', 'nav-link',
               value(saved || !state.query.trim() ? heading : 'Search results')) : ''}
             ${shortcuts ? `${canBrowseGroups || items.some(isBibliographyReference) ? '<hr class="menu-divider">' : ''}${libraryMaintenanceActions()}` : ''}
           </div>
         </details>` : ''}
-        ${selecting || items.length ? button('toggle-selection', selecting ? 'Done' : 'Select', selecting ? '' : 'check', 'secondary small-button',
-          `aria-pressed="${selecting}"`) : ''}
         <label class="sort"><select aria-label="Sort references" id="desktop-sort">
           ${recentView ? `<option value="recent" ${sort === 'recent' ? 'selected' : ''}>Last opened</option>` : ''}
           <option value="year" ${sort === 'year' ? 'selected' : ''}>${recentView ? 'Publication year' : 'Newest'}</option>
@@ -489,6 +491,7 @@ function referenceList(heading, items, saved) {
       ${selecting ? `<div class="reference-selection">
         <label><input id="select-results" type="checkbox">Select all results</label>
         <span id="selection-count" role="status"></span>
+        ${button('clear-selection', '', 'close', 'icon-button small-icon', 'aria-label="Clear selection" title="Clear selection"')}
         <div class="reference-selection-actions">
           ${button('export-bibliography', 'Export selection', '', 'secondary small-button', 'disabled')}
           ${button('citation-batch', 'Check citations', '', 'secondary small-button', 'disabled')}
@@ -497,21 +500,22 @@ function referenceList(heading, items, saved) {
           ${button('file-selection', 'File papers', 'folder', 'primary small-button', 'disabled')}
         </div>
       </div>` : ''}
-      <div class="table-label ${selecting ? 'selection-table-label' : ''}"><span>Title</span><span>Year</span><span>File</span></div>
+      <div class="table-label ${showCheckboxes ? 'selection-table-label' : ''}"><span>Title</span><span>Year</span><span>File</span></div>
       ${rows.length ? rows.map(item => {
-        const selected = item.id === state.selected;
-        const tabStop = selecting || item.id === rowTabStop;
+        const active = item.id === state.selected;
+        const selected = selecting ? state.selection.has(item.id) : active;
+        const tabStop = item.id === rowTabStop;
         const missing = item.attachments.filter(file => file.missingPdfReason).length;
         const available = item.attachments.some(file => file.available);
         const format = available ? (missing ? `PDF · ${missing} missing` : 'PDF') : missing ? 'Missing' : '—';
-        return `${selecting ? `<div class="reference-choice">
+        return `${showCheckboxes ? `<div class="reference-choice">
         <input type="checkbox" data-select-reference="${escape(item.id)}" aria-label="Select ${escape(item.title)}"${state.selection.has(item.id) ? ' checked' : ''}>` : ''}
       <button type="button" class="paper-row ${selected ? 'selected' : ''}"
-          data-desktop="select" ${value(item.id)} aria-pressed="${selected}" tabindex="${tabStop ? 0 : -1}"
+          data-desktop="select" ${value(item.id)} ${active ? 'data-active-row' : ''} aria-pressed="${selected}" tabindex="${tabStop ? 0 : -1}"
           ${!selecting && item.attachments.some(file => file.available) ? 'aria-keyshortcuts="Control+Enter Meta+Enter"' : ''}><span class="file-icon">${icon('paper',20)}</span>
         <span class="row-title"><strong>${escape(item.title)}</strong><small>${escape([authors(item), journal(item)].filter(Boolean).join(' · ') || (item.kind === 'note' ? 'Zotero note' : ''))}</small></span>
         <span class="year">${year(item)}</span><span class="format">${format}</span></button>
-        ${selecting ? '</div>' : ''}`;
+        ${showCheckboxes ? '</div>' : ''}`;
       }).join('')
         : `<p class="empty" role="status">${escape(empty)}</p>`}
       ${pageControls}
@@ -563,7 +567,7 @@ function toggleInspector() {
   if (!compactLibrary.matches) {
     desktopInspectorOpen = !desktopInspectorOpen;
     localStorage.setItem(inspectorPreference, String(desktopInspectorOpen));
-    render(desktopInspectorOpen ? '#reference-details h2' : '.paper-row.selected');
+    render(desktopInspectorOpen ? '#reference-details h2' : '.paper-row[data-active-row]');
     return;
   }
   inspectorOpen = !inspectorOpen;
@@ -571,7 +575,7 @@ function toggleInspector() {
   const trigger = root.querySelector('.details-toggle');
   trigger?.setAttribute('aria-expanded', String(inspectorOpen));
   trigger?.setAttribute('title', `${inspectorOpen ? 'Hide' : 'Show'} reference details · Ctrl+I`);
-  const focus = inspectorOpen ? heading : root.querySelector('.paper-row.selected') || trigger;
+  const focus = inspectorOpen ? heading : root.querySelector('.paper-row[data-active-row]') || trigger;
   focus?.focus();
 }
 
@@ -612,16 +616,71 @@ function paintSelection() {
   for (const checkbox of root.querySelectorAll('[data-select-reference]')) {
     checkbox.checked = state.selection.has(checkbox.dataset.selectReference);
   }
+  for (const row of root.querySelectorAll('.paper-row')) {
+    const selected = state.selection.has(row.dataset.value);
+    row.classList.toggle('selected', selected);
+    row.setAttribute('aria-pressed', String(selected));
+  }
+}
+
+function selectAllPapers() {
+  const items = visibleReferences();
+  if (!items.length) return;
+  state.selection = new Set(items.map(item => item.id));
+  state.selectionAnchor = state.selected;
+  render('.paper-row[data-active-row]');
+}
+
+function selectPaper(id, { ctrlKey = false, metaKey = false, shiftKey = false } = {}) {
+  const multiple = ctrlKey || metaKey;
+  if (multiple || shiftKey) {
+    const anchor = state.selectionAnchor || state.selected || id;
+    const previous = state.selection ?? new Set(state.selected ? [state.selected] : []);
+    state.selection = shiftKey ? new Set([...(multiple ? previous : []), ...selectionRange(visibleReferences(), anchor, id)]) : new Set(previous);
+    if (!shiftKey) {
+      if (state.selection.has(id)) state.selection.delete(id);
+      else state.selection.add(id);
+    }
+    state.selectionAnchor = shiftKey ? anchor : id;
+    state.selected = id;
+    render('.paper-row[data-active-row]');
+    return;
+  }
+  if (state.selection) {
+    resetSelection();
+    state.selected = id;
+    render('.paper-row[data-active-row]');
+    return;
+  }
+  const previous = root.querySelector('.paper-row[data-active-row]');
+  const target = root.querySelector(`.paper-row[data-value="${CSS.escape(id)}"]`);
+  if (!target) return;
+  if (previous !== target) {
+    previous?.removeAttribute('data-active-row');
+    previous?.classList.remove('selected');
+    previous?.setAttribute('aria-pressed', 'false');
+    if (previous) previous.tabIndex = -1;
+    target.tabIndex = 0;
+    target.setAttribute('data-active-row', '');
+    target.classList.add('selected');
+    target.setAttribute('aria-pressed', 'true');
+  }
+  state.selected = id;
+  const review = root.querySelector('[data-desktop="finish-inbox"]');
+  if (review) review.dataset.value = id;
+  updateReferenceInspector();
+  target.focus();
 }
 
 function resetSelection() {
   state.selection = null;
   state.selectionAnchor = null;
+  state.selectionChecks = false;
 }
 
 function workspaceFocus() {
   return state.reader ? root.querySelector(activeTabSelector) || root.querySelector('[data-desktop="back"]') :
-    root.querySelector('.paper-row.selected') || root.querySelector('#desktop-query');
+    root.querySelector('.paper-row[data-active-row]') || root.querySelector('#desktop-query');
 }
 
 function pdfHighlights(reader) {
@@ -2014,10 +2073,10 @@ function showEditor() {
     <footer><span></span><button type="submit" class="primary" ${state.busy ? 'disabled' : ''}>${item ? 'Save changes' : 'Add reference'}</button></footer>`;
 }
 
-function openFiling(references) {
+function openFiling(references, mode = 'add') {
   if (!references.length) return;
   const source = state.library.collections.find(row => row.id === state.filter);
-  state.filing = { references, source, destination: '', mode: 'add' };
+  state.filing = { references, source, destination: '', mode: source ? mode : 'add' };
   openDialog('file-selection');
   form.querySelector('select[name="destination"], [data-desktop="collection"]')?.focus();
 }
@@ -2245,7 +2304,7 @@ function openRelatedReference(id) {
   state.reader = null;
   saveReaderSession();
   selectFilter('library', id);
-  root.querySelector('.paper-row.selected')?.scrollIntoView({ block: 'nearest' });
+  root.querySelector('.paper-row[data-active-row]')?.scrollIntoView({ block: 'nearest' });
 }
 
 function groupDraft(collection, kind = 'topic', query = '') {
@@ -2739,7 +2798,7 @@ async function toggleStar(item) {
       const visible = visibleReferences();
       const removed = !visible.some(row => row.id === state.selected);
       if (removed) state.selected = visible[0]?.id;
-      render(removed ? (visible.length ? '.paper-row.selected' : '#desktop-query') : undefined);
+      render(removed ? (visible.length ? '.paper-row[data-active-row]' : '#desktop-query') : undefined);
     } else if (state.selected === keeper) {
       const control = root.querySelector('[data-desktop="star"]');
       control?.classList.toggle('starred', starred);
@@ -2809,7 +2868,7 @@ function selectFilter(filter, referenceId) {
   }
   state.selected = referenceId || visibleReferences()[0]?.id;
   if (filter === 'research-map' || filter === 'library-stats') window.scrollTo(0, 0);
-  render(referenceId ? '.paper-row.selected, .inspector h2' : undefined);
+  render(referenceId ? '.paper-row[data-active-row], .inspector h2' : undefined);
   if (pdfMode()) {
     void researchFlow.indexAll();
     void researchFlow.queuePdfSearch(true);
@@ -2853,6 +2912,24 @@ function openPaperRemoval(references, collection = null) {
 }
 
 function showPaperContext(event, item, opener) {
+  if (state.selection?.has(item.id) && state.selection.size > 1) {
+    const selected = visibleReferences().filter(row => state.selection.has(row.id));
+    const ids = selected.map(row => row.id);
+    const folder = state.library.collections.find(row => row.id === state.filter && selected.every(item => item.collections.includes(row.id)));
+    contextual.open(event, `${ids.length} papers selected`, [
+      { label: 'File papers', icon: 'folder', run: () => openFiling(ids) },
+      ...(folder ? [
+        { label: 'Move papers', icon: 'folder', run: () => openFiling(ids, 'move') },
+        { label: 'Remove from folder', icon: 'folder', run: () => openPaperRemoval(ids, folder) },
+      ] : []),
+      { label: 'Export selection', icon: 'import', disabled: !selected.some(isBibliographyReference), run: () => openBibliographyExport(selected, 'Selected references') },
+      null,
+      { label: 'Select all results', icon: 'check', run: selectAllPapers },
+      { label: 'Clear selection', icon: 'close', run: () => { resetSelection(); render('.paper-row[data-active-row]'); } },
+      { label: 'Delete from library', icon: 'trash', danger: true, run: () => openPaperRemoval(ids) },
+    ], opener);
+    return;
+  }
   const folder = state.library.collections.find(row => row.id === state.filter && item.collections.includes(row.id));
   contextual.open(event, 'Paper actions', [
     { label: 'Read paper', icon: 'paper', run: () => openReferencePdf(item.id), disabled: !preferredPdf(item) },
@@ -2862,7 +2939,9 @@ function showPaperContext(event, item, opener) {
     { label: item.starred ? 'Unstar paper' : 'Star paper', icon: 'star', run: () => toggleStar(item) },
     null,
     { label: 'File paper', icon: 'folder', run: () => openFiling([item.id]) },
+    ...(folder ? [{ label: 'Move paper', icon: 'folder', run: () => openFiling([item.id], 'move') }] : []),
     ...(folder ? [{ label: 'Remove from folder', icon: 'folder', run: () => openPaperRemoval([item.id], folder) }] : []),
+    { label: 'Select all results', icon: 'check', run: selectAllPapers },
     { label: 'Delete from library', icon: 'trash', danger: true, run: () => openPaperRemoval([item.id]) },
   ], opener);
 }
@@ -2925,8 +3004,9 @@ document.addEventListener('contextmenu', event => {
   const item = row ? state.library.references.find(item => item.id === row.dataset.value) :
     event.target.closest('#reference-details') ? current() : null;
   if (item) {
-    if (row && item.id !== state.selected) void controls(row);
-    showPaperContext(event, item, row || root.querySelector('#reference-details h2'));
+    if (row && (state.selection ? !state.selection.has(item.id) : item.id !== state.selected)) selectPaper(item.id);
+    const opener = row ? root.querySelector(`.paper-row[data-value="${CSS.escape(item.id)}"]`) : root.querySelector('#reference-details h2');
+    showPaperContext(event, item, opener || row);
     return;
   }
   if (state.reader && event.target.closest('.pdf-page')) showReaderContext(event, root.querySelector('#pdf-reading-area') || event.target);
@@ -2938,7 +3018,7 @@ document.addEventListener('keydown', event => {
   event.target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
 }, true);
 
-async function controls(target) {
+async function controls(target, event) {
   const { desktop: command, value, page, passage } = target.dataset;
   if (target.tagName === 'A') target.blur();
   if (researchCommands.has(command)) {
@@ -2985,33 +3065,24 @@ async function controls(target) {
       else expandedCollections.add(value);
       render();
       break;
-    case 'select': {
-      const previous = root.querySelector('.paper-row.selected');
-      if (previous !== target) {
-        if (!state.selection) {
-          const tabStop = root.querySelector('.paper-row[tabindex="0"]');
-          if (tabStop) tabStop.tabIndex = -1;
-          target.tabIndex = 0;
-        }
-        previous?.classList.remove('selected');
-        previous?.setAttribute('aria-pressed', 'false');
-        target.classList.add('selected');
-        target.setAttribute('aria-pressed', 'true');
-      }
-      state.selected = value;
-      const review = root.querySelector('[data-desktop="finish-inbox"]');
-      if (review) review.dataset.value = value;
-      updateReferenceInspector();
-      target.focus();
+    case 'select':
+      selectPaper(value, event);
       break;
-    }
     case 'toggle-inspector':
       toggleInspector();
       break;
-    case 'toggle-selection':
-      if (state.selection) resetSelection();
-      else state.selection = new Set();
-      render(state.selection ? '#select-results' : '[data-desktop="toggle-selection"]');
+    case 'select-papers':
+      state.selection = new Set();
+      state.selectionChecks = true;
+      state.selectionAnchor = state.selected;
+      render('#select-results');
+      break;
+    case 'select-all-papers':
+      selectAllPapers();
+      break;
+    case 'clear-selection':
+      resetSelection();
+      render('.paper-row[data-active-row]');
       break;
     case 'folder-reference':
       selectFilter(value, state.selected);
@@ -3044,7 +3115,7 @@ async function controls(target) {
         resetSelection();
         dialog.close();
         await refreshLibrary();
-        (root.querySelector('[data-desktop="toggle-selection"]') || root.querySelector('#desktop-query'))?.focus();
+        root.querySelector('#desktop-query')?.focus();
         notice(`${collection ? 'Removed' : 'Deleted'} ${count.toLocaleString()} ${count === 1 ? 'reference' : 'references'}${collection ? ` from ${collection.name}` : ' from the library'}.`);
       } finally {
         finishDesktopTask();
@@ -3083,7 +3154,7 @@ async function controls(target) {
       if (!item) break;
       state.selected = item.id;
       window.scrollTo(0, 0);
-      render('.paper-row.selected');
+      render('.paper-row[data-active-row]');
       break;
     }
     case 'finish-inbox':
@@ -3268,7 +3339,7 @@ async function controls(target) {
       closeTab(value);
       break;
     case 'back':
-      leaveReader('.paper-row.selected');
+      leaveReader('.paper-row[data-active-row]');
       break;
     case 'retry-pdf':
       await startPdf(state.reader.file.id, undefined, '#pdf-reading-area');
@@ -3909,7 +3980,7 @@ document.addEventListener('click', event => {
     referenceTools.querySelector('summary').focus();
   }
   if (target.tagName === 'A') event.preventDefault();
-  controls(target).catch(reportError);
+  controls(target, event).catch(reportError);
 });
 root.addEventListener('dblclick', event => {
   const row = event.target.closest('.paper-row[data-desktop="select"]');
@@ -4019,7 +4090,7 @@ form.addEventListener('submit', event => {
       resetSelection();
       dialog.close();
       await refreshLibrary();
-      const target = moving ? '.paper-row.selected' : '[data-desktop="toggle-selection"]';
+      const target = moving ? '.paper-row[data-active-row]' : '#desktop-query';
       (root.querySelector(target) ?? root.querySelector('#desktop-query'))?.focus();
       if (changed) {
         const message = `${moving ? 'Moved' : 'Added'} ${changed.toLocaleString()} ${changed === 1 ? 'paper' : 'papers'} to ${destination}.`;
@@ -4679,7 +4750,17 @@ document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && state.selection) {
       event.preventDefault();
       resetSelection();
-      render('[data-desktop="toggle-selection"]');
+      render('.paper-row[data-active-row]');
+      return;
+    }
+    if (event.target.matches('.paper-row') && command && !event.altKey && event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      selectAllPapers();
+      return;
+    }
+    if (event.target.matches('.paper-row') && command && event.key === ' ') {
+      event.preventDefault();
+      selectPaper(event.target.dataset.value, event);
       return;
     }
     if (event.target.matches('.paper-row') && !event.altKey && !event.ctrlKey && !event.metaKey &&
@@ -4690,9 +4771,13 @@ document.addEventListener('keydown', event => {
       const next = index + step;
       event.preventDefault();
       if (index >= 0 && items[next]) {
-        state.selected = items[next].id;
         if (Math.floor(next / REFERENCES_PER_PAGE) !== Math.floor(index / REFERENCES_PER_PAGE)) window.scrollTo(0, 0);
-        render('.paper-row.selected');
+        if (event.shiftKey) selectPaper(items[next].id, event);
+        else {
+          resetSelection();
+          state.selected = items[next].id;
+          render('.paper-row[data-active-row]');
+        }
       }
       return;
     }
@@ -4817,7 +4902,7 @@ dialog.addEventListener('close', () => {
   if (state.dialog === 'edit') state.editDraft = null;
   if (state.dialog === 'export') state.exportDraft = null;
   if (state.dialog === 'bibliography' && state.filter === 'projects') render();
-  if (!root.contains(document.activeElement) && !readingUndo.contains(document.activeElement)) restoreFocus(root, dialogOpener, workspaceFocus);
+  if (!root.contains(document.activeElement) && !readingUndo.contains(document.activeElement) && !document.activeElement?.closest('.context-menu')) restoreFocus(root, dialogOpener, workspaceFocus);
   dialogOpener = null;
   desktopIntents.resume();
   refreshAgentNotes().catch(reportError);
