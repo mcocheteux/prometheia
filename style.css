@@ -1704,7 +1704,7 @@ button.contents-section:hover { background: var(--tint); }
   display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
   border: 2px solid var(--graph-line); background: var(--surface); transition: background-color 160ms ease;
 }
-.paper-map-node:first-of-type .paper-map-marker { width: 34px; height: 34px; border-color: var(--accent-strong); }
+.paper-map-node[data-map-anchor] .paper-map-marker { width: 34px; height: 34px; border-color: var(--accent-strong); }
 .paper-map-node:hover .paper-map-marker { background: var(--tint); border-color: var(--accent-strong); }
 .paper-map-node[aria-pressed="true"] .paper-map-marker {
   background: var(--accent-hover); border-color: var(--accent-hover); color: white;
@@ -1729,7 +1729,7 @@ button.contents-section:hover { background: var(--tint); }
 .paper-map-description .paper-graph-reasons { margin-top: 6px; }
 .paper-map-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 @media (max-width: 595px) {
-  .paper-map-node:not(:first-of-type):not(.map-landmark):not([aria-pressed="true"]):not(:focus-visible):not(:hover) .paper-map-label {
+  .paper-map-node:not([data-map-anchor]):not(.map-landmark):not(.map-neighbor):not([aria-pressed="true"]):not(:focus-visible):not(:hover) .paper-map-label {
     display: none;
   }
   .paper-map-label { max-width: 96px; }
@@ -1738,7 +1738,7 @@ button.contents-section:hover { background: var(--tint); }
   .paper-map-marker, .paper-map-edges line { transition: none; }
 }
 .paper-map-header .research-group-kind { display: inline-flex; align-items: center; gap: 5px; }
-.paper-map-node:not(:first-of-type) { cursor: grab; touch-action: none; }
+.paper-map-node:not([data-map-anchor]) { cursor: grab; touch-action: none; }
 .paper-map-viewport.map-dragging .paper-map-node { cursor: grabbing; }
 
 .research-workspace { padding: clamp(16px, 3vw, 40px); }
@@ -1746,9 +1746,11 @@ button.contents-section:hover { background: var(--tint); }
 .research-page-heading h1 { font-size: clamp(1.55rem, 3vw, 2.2rem); letter-spacing: -.035em; }
 .research-scope { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: .82rem; max-width: 100%; }
 .research-scope select { max-width: min(250px, 70vw); min-height: 36px; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; background: var(--inset); color: var(--ink); }
+.research-map-page .research-page-heading { margin-bottom: 14px; }
+.research-map-page .research-page-heading h1 { font-size: 1.65rem; }
 .research-map-page .paper-map-viewport {
-  height: clamp(275px, 56dvh, 640px);
-  background: radial-gradient(circle, var(--line) 1px, transparent 1px) var(--canvas) 0 0 / 18px 18px;
+  height: clamp(360px, 64dvh, 790px);
+  background: var(--canvas);
 }
 .paper-map-marker { width: var(--marker-size, 18px); height: var(--marker-size, 18px); }
 .research-map-page .paper-map-details { margin-top: 6px; border-top: 1px solid var(--line); }
@@ -1781,9 +1783,9 @@ button.contents-section:hover { background: var(--tint); }
   .research-map-page .research-group-results:has(.paper-map) {
     display: grid; grid-template-columns: minmax(0, 1fr) minmax(190px, 25%); gap: 8px 18px; align-items: start;
   }
-  .research-map-page .paper-map-details { margin: 0; border-top: 0; border-left: 1px solid var(--line); padding: 8px 0 8px 16px; }
+  .research-map-page .paper-map-details { margin: 0; border-top: 0; padding: 6px 0 12px; }
   .research-map-page .paper-map-description { flex-basis: 100%; }
-  .research-map-page .research-group-results > .muted { grid-column: 1 / -1; }
+  .research-map-page .map-caption { grid-column: 1 / -1; }
 }
 
 .folder-browser { margin-bottom: 14px; }
@@ -1805,28 +1807,29 @@ button.contents-section:hover { background: var(--tint); }
 .reference-folders { list-style: none; padding: 0; margin: 5px 0 0; }
 .folder-children { max-block-size: 154px; overflow-y: auto; padding: 3px; margin-inline: -3px; }
 .research-group-views > [data-desktop="group-show-all"] { border: 1px solid var(--line); margin-inline-start: auto; }
-.map-dense .paper-map-node:not(:first-of-type) {
+.map-dense .paper-map-node:not([data-map-anchor]) {
   width: clamp(24px, calc(var(--map-zoom, 1) * 8px), 38px);
   height: clamp(24px, calc(var(--map-zoom, 1) * 8px), 38px);
 }
-.map-dense .paper-map-node:not(:first-of-type) .paper-map-marker {
+.map-dense .paper-map-node:not([data-map-anchor]) .paper-map-marker {
   width: clamp(9px, calc(var(--map-zoom, 1) * 6px), var(--marker-size, 18px));
   height: clamp(9px, calc(var(--map-zoom, 1) * 6px), var(--marker-size, 18px));
   border-width: 1px;
 }
-.map-dense:not(.map-labels-visible) .paper-map-node:not(:first-of-type):not(.map-landmark):not([aria-pressed="true"]):not(:focus-visible):not(:hover) .paper-map-label {
+.map-dense:not(.map-labels-visible) .paper-map-node:not([data-map-anchor]):not(.map-landmark):not(.map-neighbor):not([aria-pressed="true"]):not(:focus-visible):not(:hover) .paper-map-label {
   visibility: hidden;
 }
 
-.map-dense .map-landmark:not(:first-of-type) { z-index: 1; }
+.map-dense .map-landmark:not([data-map-anchor]) { z-index: 1; }
 .map-dense .map-cross-link:not(.map-edge-active) { opacity: .46; }
 .map-dense.map-has-selection .map-cross-link:not(.map-edge-active) { opacity: .14; }
 .map-group-list { display: none; }
 @media (min-width: 1050px) {
-  .research-map-page .paper-map-side { min-width: 0; }
+  .research-map-page .paper-map-side { min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr) minmax(135px, 42%); height: clamp(360px, 64dvh, 790px); overflow: hidden; border-left: 1px solid var(--line); padding-left: 16px; }
+  .research-map-page .paper-map-details { overflow-y: auto; align-content: start; padding-right: 4px; }
   .research-map-page .map-group-list {
-    display: block; max-height: 235px; overflow-y: auto;
-    border-top: 1px solid var(--line); margin-top: 10px; scrollbar-width: thin;
+    display: flex; flex-direction: column; min-height: 0;
+    border-top: 1px solid var(--line); margin-top: 4px; padding-top: 12px;
   }
   .research-map-page .map-group-list .research-group-row { padding-inline: 5px; }
 }
@@ -1859,3 +1862,67 @@ button.contents-section:hover { background: var(--tint); }
 .proposal-evidence { min-width: 0; padding: 10px 0; overflow-wrap: anywhere; }
 .proposal-evidence + .proposal-evidence { border-top: 1px solid var(--line); }
 .proposal-evidence blockquote { margin: 8px 0; padding: 8px; background: var(--inset); border-radius: 7px; }
+
+/* Research map: the group is the node, and only sampled shared papers make edges. */
+.map-groups .paper-map-marker {
+  border: 1px solid var(--accent-strong); background: var(--accent);
+  opacity: .76;
+}
+.map-dense.map-groups .paper-map-node .paper-map-marker {
+  width: clamp(5px, calc(var(--marker-size, 18px) * var(--map-zoom, 1) * .55), var(--marker-size, 18px));
+  height: clamp(5px, calc(var(--marker-size, 18px) * var(--map-zoom, 1) * .55), var(--marker-size, 18px));
+}
+.map-groups .paper-map-node:hover .paper-map-marker,
+.map-groups .paper-map-node:focus-visible .paper-map-marker,
+.map-groups .paper-map-node[aria-pressed="true"] .paper-map-marker {
+  opacity: 1; background: var(--accent-strong);
+}
+.map-groups .paper-map-node[aria-pressed="true"] .paper-map-marker {
+  box-shadow: 0 0 0 5px var(--tint);
+}
+.map-groups .paper-map-node.map-neighbor .paper-map-marker { opacity: 1; }
+.map-groups.map-has-selection .paper-map-node:not([aria-pressed="true"]):not(.map-neighbor):not(:hover):not(:focus-visible) .paper-map-marker { opacity: .35; }
+.map-groups .paper-map-edges .map-cross-link {
+  stroke-dasharray: none; stroke-width: calc(0.7px + var(--map-edge-weight, 1) * .35px);
+}
+.map-groups .paper-map-edges .map-edge-active { stroke: var(--accent-strong); }
+.map-groups .paper-map-label { background: transparent; padding: 2px 3px; }
+.map-groups .paper-map-node:hover .paper-map-label,
+.map-groups .paper-map-node:focus-visible .paper-map-label,
+.map-groups .paper-map-node[aria-pressed="true"] .paper-map-label {
+  background: var(--surface); color: var(--accent-strong); max-width: 180px; z-index: 1;
+}
+.map-groups .paper-map-node:hover, .map-groups .paper-map-node:focus-visible { z-index: 2; }
+.map-groups.map-dense.map-has-selection .map-neighbor .paper-map-label { visibility: visible; }
+.map-zoom-level { min-width: 42px; text-align: center; color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.map-caption { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; color: var(--muted); font-size: .75rem; }
+.map-caption strong { color: var(--ink); }
+.map-legend { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.map-legend-node { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+.map-legend-edge { width: 20px; height: 2px; background: var(--graph-line); margin-left: 8px; }
+.map-empty-selection h2, .map-list-heading h3 { margin: 0; font-size: .9rem; }
+.map-empty-selection p { margin: 6px 0; color: var(--muted); font-size: .82rem; line-height: 1.5; }
+.map-list-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; }
+.map-list-heading span { color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+.map-group-list ul { min-height: 0; flex: 1; overflow-y: auto; }
+.map-group-select, .map-neighbor-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; align-items: center;
+  width: 100%; padding: 8px 6px; text-align: left; border-radius: 6px; font-size: .82rem;
+}
+.map-group-select span, .map-neighbor-row span { overflow-wrap: anywhere; }
+.map-group-select small, .map-neighbor-row small { color: var(--muted); font-size: .72rem; }
+.map-group-select:hover, .map-neighbor-row:hover, .map-group-select[aria-pressed="true"] {
+  background: var(--tint); color: var(--accent-strong);
+}
+.map-neighbors { flex-basis: 100%; min-width: 0; }
+.map-neighbors h3 { margin: 0 0 4px; color: var(--muted); font-size: .81rem; }
+.map-neighbor-row small { white-space: nowrap; }
+@media (max-width: 520px) {
+  .research-map-page .paper-map-viewport { height: clamp(230px, 48dvh, 340px); }
+  .map-caption { font-size: .72rem; }
+}
+
+.map-groups.map-dense.map-has-selection:not(.map-labels-visible) .map-landmark:not(.map-neighbor):not([aria-pressed="true"]):not(:hover):not(:focus-visible) .paper-map-label { visibility: hidden; }
+@media (max-width: 520px) {
+  .map-groups.map-dense.map-has-selection:not(.map-labels-visible) .paper-map-node:not([aria-pressed="true"]):not(:hover):not(:focus-visible) .paper-map-label { visibility: hidden; }
+}

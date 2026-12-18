@@ -696,10 +696,21 @@ def check_full_group_map(browser, url, width):
     page.get_by_role("button", name="Explore groups").click()
     graph = page.get_by_role("region", name="Research group map")
     nodes = graph.locator('[data-map-node]')
-    expect(nodes).to_have_count(13)
+    expect(nodes).to_have_count(25)
     page.get_by_role("button", name="Show all groups").click()
-    expect(nodes).to_have_count(43)
+    expect(nodes).to_have_count(42)
     expect(graph.get_by_role("button", name="Topic 42", exact=True)).to_have_count(1)
+    assert graph.locator('[data-map-anchor]').count() == 0
+    assert graph.locator('[data-map-from]').count() > 0
+    if width >= 1050:
+        page.get_by_role("list", name="Map groups").get_by_role("button", name="Topic 42 1").click()
+        expect(graph.get_by_role("button", name="Topic 42", exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(page.get_by_role("region", name="Selected group")).to_contain_text("Topic 42")
+        expect(graph.locator(".map-neighbor")).not_to_have_count(0)
+        page.get_by_role("region", name="Selected group").locator(".map-neighbor-row").first.click()
+        expect(graph.get_by_role("button", name="Topic 42", exact=True)).to_have_attribute("aria-pressed", "false")
+        graph.press("Escape")
+        expect(graph.locator('[aria-pressed="true"]')).to_have_count(0)
     graph.hover(position={"x": 85, "y": 75})
     page.mouse.wheel(0, -600)
     assert graph.evaluate("(map) => map.scrollWidth > map.clientWidth && map.scrollLeft > 0")

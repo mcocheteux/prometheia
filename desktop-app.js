@@ -2279,6 +2279,7 @@ async function openResearchGroup(key) {
   if (!group || draft.loading || draft.opening) return;
   const request = draft.request;
   const scope = { kind: draft.kind, key, label: group.label, collection: draft.collection };
+  draft.selectedGroup = key;
   draft.opening = true;
   paintGroups(draft);
   try {

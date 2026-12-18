@@ -23,34 +23,44 @@ function groupLinks(groups) {
       let members = membersByPaper.get(id);
       if (!members) membersByPaper.set(id, members = []);
       for (const from of members) overlaps.set(from, (overlaps.get(from) || 0) + 1);
-      if (members.length < (dense ? 4 : mapLimit)) members.push(to);
+      // A rolling neighborhood avoids making the earliest group an artificial hub.
+      members.push(to);
+      if (dense && members.length > 4) members.shift();
     }
     for (const [from, count] of overlaps) links.push({ from, to, count });
   }
-  return links.sort((a, b) => b.count - a.count).slice(0, dense ? 80 : 18);
-}
-
-function visibleGroups(groups, showAll) {
-  return showAll ? groups : groups.slice(0, mapLimit);
+  links.sort((a, b) => b.count - a.count);
+  if (!dense) return links;
+  const byGroup = Array.from({ length: groups.length }, () => []);
+  for (const link of links) {
+    for (const index of [link.from, link.to]) {
+      if (byGroup[index].length < 3) byGroup[index].push(link);
+    }
+  }
+  return [...new Set(byGroup.flat())];
 }
 
 function groupDetails(group, opening, neighbors, paperTitles) {
-  if (!group) return quiet('Select a group to see its papers and connections.');
+  if (!group) return `<div class="map-empty-selection"><h2>Explore your groups</h2>
+    <p>Choose any group on the map or in the list to see its example papers and related groups.</p></div>`;
   const examples = group.example_paper_ids?.flatMap(id => paperTitles?.has(id) ? [{ id, title: paperTitles.get(id) }] : []) ?? [];
   return `<div class="paper-map-description"><h2>${escape(group.label)}</h2><p>${paperCount(group)}</p>
-    ${neighbors.length ? `<p>Shares example papers with ${escape(neighbors.join(', '))}.</p>` : ''}</div>
+    </div>
     ${button('group-open', 'View papers', 'arrow', 'primary small-button', `${value(group.key)} ${opening ? 'disabled' : ''}`)}
+    ${neighbors.length ? `<div class="map-neighbors"><h3>Connected groups</h3><ul>${neighbors.map(({ index, label, count }) =>
+      `<li><button type="button" class="map-neighbor-row" data-map-select="${index}" aria-pressed="false">
+        <span>${escape(label)}</span><small>${count} shared example${count === 1 ? '' : 's'}</small></button></li>`).join('')}</ul></div>` : ''}
     ${examples.length ? `<div class="map-examples"><h3>Example papers</h3><ul>${examples.map(paper => `<li>${button(
       'group-paper', escape(paper.title), 'paper', 'map-example', value(paper.id))}</li>`).join('')}</ul></div>` : ''}`;
 }
 
 export function mountGroupMap(results, draft) {
-  const shown = visibleGroups(draft.groups, draft.showAll);
+  const shown = draft.groups;
   const links = groupLinks(shown);
   mountNetworkMap(results, index => {
-    const group = shown[index - 1];
+    const group = shown[index];
     draft.selectedGroup = group?.key;
-    return describeGroup(shown, links, index - 1, draft.opening, draft.paperTitles);
+    return describeGroup(shown, links, index, draft.opening, draft.paperTitles);
   }, {
     revealDetails: !draft.paperTitles,
     wheelZoom: true,
@@ -59,8 +69,10 @@ export function mountGroupMap(results, draft) {
 }
 
 function describeGroup(groups, links, index, opening, paperTitles) {
-  const neighbors = links.flatMap(({ from, to }) => from === index ? [groups[to].label] :
-    to === index ? [groups[from].label] : []);
+  const neighbors = links.flatMap(({ from, to, count }) => {
+    const peer = from === index ? to : to === index ? from : -1;
+    return peer < 0 ? [] : [{ index: peer, label: groups[peer].label, count }];
+  }).sort((a, b) => b.count - a.count);
   return groupDetails(groups[index], opening, neighbors, paperTitles);
 }
 
@@ -75,8 +87,8 @@ export function researchGroupsForm(header, draft) {
         aria-label="Find a group" placeholder="Find a group" value="${escape(draft.query)}"></label>
     </div>
     <div class="research-group-views">
-      ${button('group-show-all', 'Show all groups', '', 'research-group-kind', `aria-pressed="${Boolean(draft.showAll)}"`)}
       <p class="muted">${descriptions[draft.kind]}</p>
+      ${button('group-show-all', 'Show all groups', '', 'research-group-kind', `aria-pressed="${Boolean(draft.showAll)}"`)}
       <div class="research-group-kinds" role="group" aria-label="Group view">
         ${[['map', 'Map', 'graph'], ['list', 'List', 'contents']].map(([key, title, glyph]) =>
           button('group-view', title, glyph, 'research-group-kind', `${value(key)} aria-pressed="${draft.view === key}"`)).join('')}
@@ -85,7 +97,7 @@ export function researchGroupsForm(header, draft) {
     <div class="research-group-results" aria-busy="${draft.loading || draft.opening}">${researchGroupResults(draft)}</div>`;
 }
 
-export function researchGroupResults({ groups, loading, error, query, opening, view, collection, collectionName, selectedGroup, paperTitles, showAll }) {
+export function researchGroupResults({ groups, loading, error, query, opening, view, selectedGroup, paperTitles, showAll }) {
   if (error) return `<p class="form-error" role="alert">${escape(error)}</p>
     ${button('group-retry', 'Retry', '', 'secondary small-button')}`;
   if (loading) return '<p class="muted" role="status">Finding groups…</p>';
@@ -94,28 +106,27 @@ export function researchGroupResults({ groups, loading, error, query, opening, v
       showAll ? 'No groups in this scope.' : 'No recurring groups yet. Show all groups to include groups with one paper.'}</p>`;
   }
   if (view === 'map') {
-    const shown = visibleGroups(groups, showAll);
+    const shown = groups;
     const links = groupLinks(shown);
-    const largestGroup = Math.max(1, ...shown.map(group => group.paper_count));
+    const largestGroup = shown.reduce((max, group) => Math.max(max, group.paper_count), 1);
     const index = shown.findIndex(group => group.key === selectedGroup);
     return `${networkMap({
-      seed: { title: collection ? collectionName : 'Library' },
+      seed: null,
       neighbors: shown.map((group, rank) => ({
-        title: group.label, landmark: rank < 4, markerSize: paperTitles ? 14 + 19 * Math.sqrt(group.paper_count / largestGroup) : undefined,
+        title: group.label, landmark: rank < 4, markerSize: 10 + 25 * Math.sqrt(group.paper_count / largestGroup),
       })),
-      connected: () => true,
       label: 'Research group map',
       detailsLabel: 'Selected group',
       initialDetails: describeGroup(shown, links, index, opening, paperTitles),
-      seedGlyph: 'library',
-      clustered: Boolean(paperTitles),
-      dense: showAll && shown.length > mapLimit,
-      active: index + 1,
-      links: links.map(({ from, to }) => [from + 1, to + 1]),
-      companion: `<section class="map-group-list" aria-label="Groups in this map">${groupList(groups.slice(0, 25), opening)}</section>`,
-    })}${shown.length < groups.length ? quiet(`Showing ${shown.length} groups. List shows up to ${groupLimit} matches.`) : ''}
-      ${quiet(`${shown.length.toLocaleString()} groups shown. Scroll to zoom, drag the background to pan, or use Fit to reset.`)}
-      ${links.length ? quiet('Dashed links show sampled overlaps between example papers.') : ''}`;
+      dense: shown.length > mapLimit,
+      active: index,
+      links: links.map(({ from, to, count }) => [from, to, count]),
+      companion: `<section class="map-group-list" aria-label="Groups in this map"><div class="map-list-heading"><h3>Groups</h3><span>${shown.length.toLocaleString()}</span></div>
+        <ul aria-label="Map groups">${shown.map((group, rank) => `<li><button type="button" class="map-group-select" data-map-select="${rank}" aria-pressed="${rank === index}">
+          <span>${escape(group.label)}</span><small>${group.paper_count.toLocaleString()}</small></button></li>`).join('')}</ul></section>`,
+    })}<div class="map-caption"><span><strong>${shown.length.toLocaleString()}</strong> ${shown.length === 1 ? 'group' : 'groups'}</span>
+      <span class="map-legend"><i class="map-legend-node"></i>Group size = papers${links.length ? '<i class="map-legend-edge"></i>Shared example papers' : ''}</span>
+      <span>Scroll to zoom · Drag to pan</span></div>`;
   }
   return `${groupList(groups, opening)}${!showAll && groups.length === groupLimit ? quiet(`Showing up to ${groupLimit} matches. Search by name to narrow the results.`) : ''}`;
 }
