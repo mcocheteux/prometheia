@@ -39,7 +39,7 @@ function spatialIndex(positions) {
 
 // Large maps use one viewport-sized canvas. Only visible nodes are drawn at
 // higher zoom levels, and idle maps have no animation or polling loop.
-export function mountDenseGroupMap(form, { groups, positions, links, selected, renderDetails, camera, directed = false }) {
+export function mountDenseGroupMap(form, { groups, positions, links, selected, renderDetails, camera, directed = false, onContext }) {
   const viewport = form.querySelector('.paper-map-viewport');
   const plane = viewport.firstElementChild;
   const canvas = plane.querySelector('canvas');
@@ -401,6 +401,16 @@ export function mountDenseGroupMap(form, { groups, positions, links, selected, r
     if (!drag?.active) endDrag(event);
     hover = -1;
     requestDraw();
+  });
+  if (onContext) form.addEventListener('contextmenu', event => {
+    const trigger = event.target.closest('[data-map-select]');
+    const bounds = canvas.getBoundingClientRect();
+    const index = trigger ? Number(trigger.dataset.mapSelect) : event.target === canvas
+      ? hit(event.clientX - bounds.left, event.clientY - bounds.top) : event.target === viewport ? selected : -1;
+    if (index < 0 || !groups[index]) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onContext(event, index, () => select(index), trigger || viewport);
   });
   canvas.addEventListener('click', event => {
     if (ignoreClick) return;

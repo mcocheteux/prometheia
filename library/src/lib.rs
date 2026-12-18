@@ -1089,6 +1089,18 @@ impl Library {
         insert_collection(&self.connect()?, name.trim(), parent)
     }
 
+    pub fn rename_collection(&self, folder: &str, name: &str) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::Invalid("Enter a folder name.".into()));
+        }
+        let connection = self.connect()?;
+        if connection.execute("UPDATE collections SET name=?2 WHERE id=?1", params![folder, name])? == 0 {
+            return Err(Error::Invalid("This folder is no longer available.".into()));
+        }
+        Ok(())
+    }
+
     pub fn move_collection(&self, folder: &str, parent: Option<&str>) -> Result<()> {
         let mut connection = self.connect()?;
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

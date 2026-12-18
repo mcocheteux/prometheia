@@ -2066,3 +2066,12 @@ button.contents-section:hover { background: var(--tint); }
   .desktop-library .library-search-controls { flex-basis: 100%; max-width: none; }
   .desktop-library .top-actions { margin-left: auto; }
 }
+
+.context-menu { position: fixed; z-index: 100; width: max-content; min-width: 190px; max-width: calc(100vw - 12px); max-height: calc(100dvh - 12px); overflow: auto; padding: 5px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 5px 20px var(--shadow); }
+.context-menu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 10px; min-height: 32px; border-radius: 6px; text-align: left; font-size: .84rem; font-weight: 550; white-space: normal; }
+.context-menu button svg { color: var(--muted); }
+.context-menu button:hover:not(:disabled), .context-menu button:focus-visible { background: var(--hover); outline: none; }
+.context-menu button:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }
+.context-menu button.danger-button, .context-menu button.danger-button svg { color: var(--danger-ink); }
+.context-menu button.danger-button:hover:not(:disabled), .context-menu button.danger-button:focus-visible { background: var(--danger-bg); }
+.context-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 5px; }

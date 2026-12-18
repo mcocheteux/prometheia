@@ -249,6 +249,7 @@ def check_doi_discovery(browser, url, width):
     page.goto(url)
     if width <= 940:
         page.get_by_role("button", name="Reference details", exact=True).click()
+    page.locator(".paper-actions summary").click()
     page.get_by_role("button", name="Edit", exact=True).filter(visible=True).click()
     dialog = page.get_by_role("dialog", name="Edit reference")
     title = dialog.get_by_role("textbox", name="Title", exact=True)
@@ -708,6 +709,72 @@ def check_unified_library_search(browser, url, width):
     page.close()
 
 
+def check_context_menus(browser, url):
+    page = browser.new_page(viewport={"width": 1360, "height": 800})
+    page.add_init_script(FIXTURE + """
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      let folderName = 'Calibration';
+      window.contextCopies = [];
+      window.__TAURI_INTERNALS__.invoke = async (name, args) => {
+        if (name === 'copy_research_content') { window.contextCopies.push(args.text); return null; }
+        if (name === 'rename_collection') { folderName = args.name; return null; }
+        const result = await invoke(name, args);
+        if (name === 'library_snapshot') result.collections[0].name = folderName;
+        return result;
+      };
+    """)
+    page.goto(url)
+    row = page.locator('.paper-row.selected')
+    row.click(button='right')
+    menu = page.get_by_role('menu', name='Paper actions')
+    expect(menu).to_be_visible()
+    expect(menu.get_by_role('menuitem', name='Read paper')).to_be_focused()
+    page.keyboard.press('End')
+    expect(menu.get_by_role('menuitem', name='Delete from library')).to_be_focused()
+    page.keyboard.press('Enter')
+    deletion = page.get_by_role('dialog', name='Delete from library')
+    expect(deletion).to_be_visible()
+    deletion.get_by_role('button', name='Cancel').click()
+    row.press('Shift+F10')
+    expect(menu).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(menu).to_be_hidden()
+    expect(row).to_be_focused()
+    folder = page.get_by_role('complementary', name='Library navigation').get_by_role('button', name='Calibration', exact=True)
+    folder.click(button='right')
+    folder_menu = page.get_by_role('menu', name='Folder actions')
+    expect(folder_menu.get_by_role('menuitem', name='Export references')).to_be_visible()
+    folder_menu.get_by_role('menuitem', name='Rename folder').click()
+    rename = page.get_by_role('dialog', name='Rename folder')
+    expect(rename.get_by_label('Name')).to_have_value('Calibration')
+    rename.get_by_label('Name').fill('Optics')
+    rename.get_by_role('button', name='Rename folder').click()
+    expect(page.get_by_role('heading', name='Optics')).to_be_visible()
+    assert page.locator('#desktop-query').evaluate("el => el.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true}))")
+    assert not page.locator('.workspace-content').evaluate("el => el.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true}))")
+    row.click(button='right')
+    menu.get_by_role('menuitem', name='Read paper').click()
+    page.wait_for_function("typeof window.finishPdf === 'function'")
+    page.evaluate('window.finishPdf()')
+    text = page.locator('.pdf-text-layer span').filter(has_text='fixture').first
+    expect(text).to_be_visible()
+    text.evaluate("el => { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }")
+    text.click(button='right')
+    pdf_menu = page.get_by_role('menu', name='PDF actions')
+    expect(pdf_menu.get_by_role('menuitem', name='Copy with citation')).to_be_enabled()
+    pdf_menu.get_by_role('menuitem', name='Copy with citation').click()
+    page.wait_for_function('window.contextCopies.length === 1')
+    assert 'prometheia://open?attachment=pdf&page=1' in page.evaluate('window.contextCopies[0]')
+    assert 'fixture' in page.evaluate('window.contextCopies[0]')
+    text.evaluate("el => { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }")
+    text.click(button='right')
+    pdf_menu.get_by_role('menuitem', name='Highlight').click()
+    highlight = page.get_by_role('dialog', name='Add highlight')
+    assert 'fixture' in highlight.get_by_label('Selected text').input_value()
+    page.keyboard.press('Escape')
+    page.close()
+
+
 def check_sidebar_and_shortcuts(browser, url, width):
     page = browser.new_page(viewport={"width": width, "height": 480})
     page.add_init_script(FIXTURE + """
@@ -852,6 +919,10 @@ def check_dense_group_map(browser, url, width):
     page.get_by_role("button", name="Next groups", exact=True).click()
     page.get_by_role("list", name="Map groups").get_by_role("button", name="Topic 51 1", exact=True).click()
     expect(page.get_by_role("region", name="Selected group")).to_contain_text("Topic 51")
+    graph.press('Shift+F10')
+    expect(page.get_by_role('menu', name='Group actions').get_by_role('menuitem', name='Explore connections')).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(graph).to_be_focused()
     assert graph.evaluate("(map) => map.scrollWidth > map.clientWidth")
     page.get_by_role("button", name="Clear selection").click()
     page.get_by_role("button", name="Fit map").click()
@@ -905,11 +976,13 @@ def check_paper_citation_map(browser, url, width):
     expect(page.get_by_text("1 of 3 papers indexed · 1 PDF identifier link")).to_be_visible()
     expect(page.get_by_role("button", name="Index PDFs", exact=True)).to_be_visible()
     expect(page.get_by_role("region", name="Selected paper")).to_be_hidden()
-    graph.get_by_role("button", name="Calibration study", exact=True).click()
+    graph.get_by_role("button", name="Calibration study", exact=True).click(button="right")
+    map_menu = page.get_by_role("menu", name="Paper map actions")
+    expect(map_menu.get_by_role("menuitem", name="Open PDF")).to_be_visible()
+    map_menu.get_by_role("menuitem", name="Explore connections").click()
     panel=page.get_by_role("region", name="Selected paper")
     expect(panel).to_contain_text("1 citation link")
     expect(panel.get_by_role("button", name="View paper")).to_be_visible()
-    panel.locator(".map-selection-more summary").click()
     expect(panel).to_contain_text("Mentions")
     expect(panel.get_by_role("button", name="Open source page 1")).to_be_visible()
     panel.get_by_role("button", name="Optical method", exact=True).click()
@@ -2824,6 +2897,8 @@ def main():
             print(f"Collection removal passed at {width}px")
             check_formatted_bibliography(browser, url, width)
             print(f"Formatted bibliography passed at {width}px")
+        check_context_menus(browser, url)
+        print("Context menus, keyboard navigation, folder rename, PDF copy and highlight passed")
         check_reference_deletion(browser, url)
         print("Single folder removal, confirmed library deletion and bulk deletion passed")
         check_github_repository(browser, url)

@@ -1301,11 +1301,15 @@ fn folder_moves_and_deletions_keep_papers_through_sync_and_zotero_reimport() {
     assert!(library.move_collection(&root.id, Some(&root.id)).is_err());
     assert!(library.move_collection(&root.id, Some("missing")).is_err());
     library.move_collection(&root.id, Some(&manuscript)).unwrap();
+    assert!(library.rename_collection(&root.id, " ").is_err());
+    assert!(library.rename_collection("missing", "New name").is_err());
+    library.rename_collection(&root.id, " Renamed root ").unwrap();
     library.sync(&target).unwrap();
     other.sync(&target).unwrap();
     other.import_zotero(&path, None).unwrap();
     assert_eq!(other.snapshot().unwrap().collections.iter().find(|row| row.id == root.id)
         .unwrap().parent.as_deref(), Some(manuscript.as_str()));
+    assert_eq!(other.snapshot().unwrap().collections.iter().find(|row| row.id == root.id).unwrap().name, "Renamed root");
 
     // One device deletes the folder while the other adds a subfolder and files another known paper.
     assert_eq!(library.delete_collection(&root.id).unwrap(), Some(manuscript.clone()));

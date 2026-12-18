@@ -606,9 +606,10 @@ impl Zotero {
                 }
                 parent = folder.parent.and_then(|id| self.collections.get(&id));
             }
+            // Folder names and parents may have been edited in Prometheia. Keep them on reimport.
             tx.execute(
                 "INSERT INTO collections (id,parent_id,name,library) VALUES (?1,?2,?3,?4)
-                 ON CONFLICT(id) DO UPDATE SET name=excluded.name, library=excluded.library",
+                 ON CONFLICT(id) DO UPDATE SET library=excluded.library",
                 params![collection.id,parent.map(|row| &row.id),collection.name,collection.library],
             )?;
         }

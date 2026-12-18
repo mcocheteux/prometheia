@@ -70,6 +70,7 @@ export const onLocalPdfDrop = (preview, openDrop) => Promise.all([
 export const addReference = fields => invoke('add_reference', { fields });
 export const updateReference = (id, fields) => invoke('update_reference', { id, fields });
 export const createCollection = (name, parent) => invoke('create_collection', { name, parent });
+export const renameCollection = (folder, name) => invoke('rename_collection', { folder, name });
 export const moveCollection = (folder, parent) => invoke('move_collection', { folder, parent });
 export const deleteCollection = folder => invoke('delete_collection', { folder });
 export const citationMetrics = (input, refresh) => invoke('citation_metrics', { input, refresh });

@@ -319,7 +319,7 @@ export function mountPaperMap(form, draft) {
   });
 }
 
-export function mountNetworkMap(form, renderDetails, { revealDetails = true, wheelZoom = false, camera } = {}) {
+export function mountNetworkMap(form, renderDetails, { revealDetails = true, wheelZoom = false, camera, onContext } = {}) {
   const viewport = form.querySelector('.paper-map-viewport');
   if (!viewport) return;
   const plane = viewport.firstElementChild;
@@ -430,6 +430,16 @@ export function mountNetworkMap(form, renderDetails, { revealDetails = true, whe
     camera.y = viewport.scrollTop;
   }, { passive: true });
 
+  if (onContext) form.addEventListener('contextmenu', event => {
+    const trigger = event.target.closest('[data-map-node], [data-map-select]');
+    if (!trigger) return;
+    const index = Number(trigger.dataset.mapNode ?? trigger.dataset.mapSelect);
+    const node = plane.querySelector(`[data-map-node="${index}"]`);
+    if (!node) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onContext(event, index, () => select(node), trigger);
+  });
   viewport.addEventListener('click', event => {
     const node = event.target.closest('[data-map-node]');
     if (ignorePointerClick && event.detail) return;

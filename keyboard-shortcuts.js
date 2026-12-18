@@ -5,6 +5,7 @@ export function keyboardShortcuts() {
   const sections = [
     ['Library and search', [
       ['Open keyboard shortcuts', [['F1']]],
+      ['Open contextual actions', [['Shift', 'F10']]],
       ['Focus library or PDF search', [[cmd, 'K'], ['/']]],
       ['Open the first result from search', [['Enter']]],
       ['Move between focused reference rows', [['↑'], ['↓']]],

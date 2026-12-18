@@ -14,6 +14,8 @@ const paths = {
   contents: '<path d="M5 6h2m4 0h8M5 12h2m4 0h8M5 18h2m4 0h8"/>',
   grid: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16m-6 0v9"/>',
   highlight: '<path d="m5 16 9-10 4 4-9 10H5v-4m-2 6h12m1-18 4 4"/>',
+  copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h2"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 10v7m4-7v7"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   edit: '<path d="m5 15 9-9 4 4-9 9H5v-4Zm10-10 2-2 4 4-2 2M5 19l-1 1"/>',
   cloud: '<path d="M7 18h11a4 4 0 0 0 .3-8A6 6 0 0 0 7 11a3.5 3.5 0 1 0 0 7Z"/>',
