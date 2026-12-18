@@ -70,9 +70,18 @@ const ANNOTATION_SEARCH_CACHE_LIMIT = 8_000_000;
 const compareTitles = new Intl.Collator().compare;
 
 function sortedReferences(references, sort) {
-  if (sort === 'title') return references.slice().sort((a, b) => compareTitles(a.title, b.title));
+  if (sort === 'title' || sort === 'title-desc') {
+    const direction = sort === 'title' ? 1 : -1;
+    return references.slice().sort((a, b) => direction * compareTitles(a.title, b.title));
+  }
+  if (sort === 'file' || sort === 'file-desc') {
+    const rank = item => item.attachments.some(file => file.available) ? 0 : hasMissingPdf(item) ? 1 : 2;
+    const direction = sort === 'file' ? 1 : -1;
+    return references.slice().sort((a, b) => direction * (rank(a) - rank(b)) || compareTitles(a.title, b.title));
+  }
   const dated = references.map(item => ({ item, year: Number(year(item) || -1) }));
-  dated.sort((a, b) => b.year - a.year || compareTitles(a.item.title, b.item.title));
+  const direction = sort === 'year-asc' ? 1 : -1;
+  dated.sort((a, b) => (a.year < 0) - (b.year < 0) || direction * (a.year - b.year) || compareTitles(a.item.title, b.item.title));
   return dated.map(({ item }) => item);
 }
 

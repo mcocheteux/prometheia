@@ -57,6 +57,24 @@ test('newest keeps undated papers last and uses locale title order within a year
     rows.slice().sort((a, b) => a.title.localeCompare(b.title)));
 });
 
+test('column sorting supports both directions and keeps missing dates last', () => {
+  const view = createReferenceView();
+  const rows = [
+    item('pdf', 'Zulu', '2022', { attachments: [{ available: true }] }),
+    item('missing', 'Alpha', '2024', { attachments: [{ missingPdfReason: 'Unlinked' }] }),
+    item('none', 'Beta', ''),
+  ];
+  const order = sort => view(rows, { inbox: [], merged: {} }, {
+    filter: 'library', sort, query: '', recent: null, saved: false,
+  }).map(row => row.id);
+  assert.deepEqual(order('title'), ['missing', 'none', 'pdf']);
+  assert.deepEqual(order('title-desc'), ['pdf', 'none', 'missing']);
+  assert.deepEqual(order('year'), ['missing', 'pdf', 'none']);
+  assert.deepEqual(order('year-asc'), ['pdf', 'missing', 'none']);
+  assert.deepEqual(order('file'), ['pdf', 'missing', 'none']);
+  assert.deepEqual(order('file-desc'), ['none', 'missing', 'pdf']);
+});
+
 test('library search preserves order and filters and invalidates when the library changes', () => {
   const view = createReferenceView();
   const recent = item('recent', 'Zulu', '2025', { starred: true, annotations: [{ text: 'RÉSUMÉ' }] });

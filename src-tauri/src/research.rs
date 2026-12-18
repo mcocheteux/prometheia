@@ -87,6 +87,7 @@ pub enum ResearchAction {
         pdf: Option<std::path::PathBuf>,
         download: Option<String>,
     },
+    DownloadArxivPdf { reference: String },
     PendingIndex {
         #[serde(default)]
         retry: bool,
@@ -224,6 +225,14 @@ pub fn execute(library: Library, action: ResearchAction) -> Result<Value> {
                 return Err(Error::Invalid("Choose a PDF to attach.".into()));
             };
             Ok(json!(added))
+        }
+        DownloadArxivPdf { reference } => {
+            let fields = library.reference_fields(&reference)?;
+            let id = crate::arxiv::resolve(&fields).map_err(Error::Invalid)?;
+            let file = download_pdf(&format!("https://arxiv.org/pdf/{id}"))?;
+            let path = file.path.with_file_name(format!("arXiv {}.pdf", id.replace('/', "-")));
+            fs::rename(&file.path, &path)?;
+            Ok(json!(library.attach_pdf(&reference, &path)?))
         }
         PendingIndex { retry } => Ok(json!(library.pdf_index_queue(retry)?)),
         PdfIndexStatus { collection } => Ok(json!(library.pdf_index_status(collection.as_deref())?)),

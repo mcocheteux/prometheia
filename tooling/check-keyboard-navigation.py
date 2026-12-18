@@ -213,9 +213,9 @@ def check_contents(browser, url, width):
     expect(page.get_by_role("main", name="PDF reading area")).to_be_focused()
 
     page.get_by_role("button", name="Library", exact=True).click()
-    details = page.get_by_role("button", name="Reference details", exact=True)
-    if details.get_attribute("aria-expanded") == "false":
-        details.press("Enter")
+    details = page.get_by_role("complementary", name="Reference details")
+    if not details.is_visible():
+        page.locator(".paper-row[data-active-row]").click()
     page.get_by_role("button", name="Method appendix", exact=True).click()
     page.wait_for_function("window.pdfLoads.length === 2")
     page.evaluate("window.finishPdf()")
@@ -248,7 +248,7 @@ def check_doi_discovery(browser, url, width):
     """)
     page.goto(url)
     if width <= 940:
-        page.get_by_role("button", name="Reference details", exact=True).click()
+        page.locator(".paper-row[data-active-row]").click()
     page.locator(".paper-actions summary").click()
     page.get_by_role("button", name="Edit", exact=True).filter(visible=True).click()
     dialog = page.get_by_role("dialog", name="Edit reference")
@@ -806,6 +806,14 @@ def check_direct_selection(browser, url):
     nav.get_by_role('button', name='Calibration',exact=True).click()
     rows = page.locator('.paper-row')
     expect(rows).to_have_count(4)
+    title_header = page.locator('[data-desktop=sort-column][data-value=Title]')
+    year_header = page.locator('[data-desktop=sort-column][data-value=Year]')
+    title_header.click()
+    expect(rows.nth(1)).to_contain_text('Fourth paper')
+    title_header.click()
+    expect(rows.first).to_contain_text('Third paper')
+    year_header.click()
+    expect(rows.first).to_contain_text('Calibration study')
     expect(page.get_by_role('button',name='Select',exact=True)).to_have_count(0)
     expect(page.get_by_role('button',name='PDF text',exact=True)).to_have_count(0)
     def selected(ids):
@@ -814,6 +822,8 @@ def check_direct_selection(browser, url):
     rows.nth(0).click()
     rows.nth(2).click(modifiers=['Control'])
     selected(['ref','c'])
+    expect(page.locator('#selection-count')).to_have_text('2 selected')
+    expect(page.locator('.reference-selection')).to_have_count(0)
     expect(page.locator('[data-select-reference]')).to_have_count(0)
     rows.nth(2).click(modifiers=['Control'])
     selected(['ref'])
@@ -1178,7 +1188,7 @@ def check_library_scrollbars(browser, url, width):
     page.goto(url)
     expect(page.locator(".paper-row")).to_have_count(30)
     if width <= 940:
-        page.locator(".details-toggle").click()
+        page.locator(".paper-row[data-active-row]").click()
     details = page.locator(".desktop-library > .inspector")
     outer = page.locator("html")
     hidden = "rgba(0, 0, 0, 0) rgba(0, 0, 0, 0)"
@@ -1379,8 +1389,7 @@ def check_compact_library(browser, url):
     expect(page.locator('.paper-row[tabindex="0"]')).to_have_count(1)
     details = page.get_by_role('complementary', name='Reference details')
     expect(details).to_be_hidden()
-    trigger = page.get_by_role('button', name='Reference details', exact=True)
-    trigger.click()
+    rows.first.click()
     expect(details).to_be_visible()
     expect(details.get_by_role('heading', name='Calibration study')).to_be_focused()
     page.keyboard.press('Escape')
@@ -1401,22 +1410,21 @@ def check_desktop_inspector_preference(browser, url):
     page.add_init_script(FIXTURE)
     page.goto(url)
     panel = page.get_by_role("complementary", name="Reference details")
-    toggle = page.get_by_role("button", name="Reference details", exact=True)
     expect(panel).to_be_visible()
-    initial_width = page.locator(".workspace").bounding_box()["width"]
-    toggle.click()
-    expect(panel).to_be_hidden()
-    expect(toggle).to_have_attribute("aria-expanded", "false")
-    assert page.locator(".workspace").bounding_box()["width"] > initial_width + 250
+    expect(page.get_by_role("button", name="Reference details", exact=True)).to_have_count(0)
+    page.evaluate("localStorage.setItem('prometheia.desktop.reference-details', 'false')")
     page.reload()
-    expect(panel).to_be_hidden()
-    page.keyboard.press("Control+i")
     expect(panel).to_be_visible()
-    expect(toggle).to_have_attribute("aria-expanded", "true")
+    page.keyboard.press("Control+i")
     expect(panel.get_by_role("heading", name="Calibration study")).to_be_focused()
     page.keyboard.press("Escape")
-    expect(panel).to_be_hidden()
+    expect(panel).to_be_visible()
     expect(page.locator(".paper-row.selected")).to_be_focused()
+    search = page.get_by_role("textbox", name="Search your library")
+    search.fill("nonexistent reference")
+    expect(panel).to_be_hidden()
+    search.fill("")
+    expect(panel).to_be_visible()
     page.locator(".reference-tools > summary").click()
     expect(page.get_by_role("button", name="Duplicates")).to_be_visible()
     expect(page.get_by_role("button", name="Missing PDFs")).to_be_visible()
@@ -1449,9 +1457,10 @@ def check_adjustable_sidebars(browser, url):
     page.reload()
     assert nav.bounding_box()["width"] == adjusted_left
     assert details.bounding_box()["width"] == adjusted_right
-    page.get_by_role("button", name="Reference details", exact=True).click()
+    search = page.get_by_role("textbox", name="Search your library")
+    search.fill("nonexistent reference")
     expect(right).to_be_hidden()
-    page.get_by_role("button", name="Reference details", exact=True).click()
+    search.fill("")
     expect(right).to_be_visible()
     assert details.bounding_box()["width"] == adjusted_right
     page.get_by_role("button", name="Map", exact=True).click()
@@ -1805,10 +1814,16 @@ def check_collection_removal(browser, url, width):
     expect(page.get_by_role("heading", name="Calibration", exact=True)).to_be_visible()
     page.locator(".reference-tools summary").click()
     page.get_by_role("button", name="Select papers", exact=True).click()
-    remove = page.get_by_role("button", name="Remove from collection", exact=True)
+    actions = page.locator(".reference-tools summary")
+    actions.click()
+    remove = page.locator(".reference-tools").get_by_role("button", name="Remove from folder", exact=True)
     expect(remove).to_be_disabled()
+    actions.click()
     page.get_by_role("textbox", name="Search your library").fill("study")
-    page.get_by_role("checkbox", name="Select all results").check()
+    actions.click()
+    page.get_by_role("button", name="Select all results", exact=True).click()
+    expect(page.locator("#selection-count")).to_have_text("2 selected")
+    actions.click()
     remove.press("Enter")
     dialog = page.get_by_role("dialog", name="Remove from collection")
     expect(dialog.get_by_text("Remove 2 references from Calibration?")).to_be_visible()
@@ -1816,9 +1831,10 @@ def check_collection_removal(browser, url, width):
     expect(cancel).to_be_focused()
     cancel.press("Enter")
     expect(dialog).to_be_hidden()
-    expect(remove).to_be_focused()
+    expect(actions).to_be_focused()
     assert page.evaluate("window.collectionRemovals") == []
 
+    actions.click()
     remove.press("Enter")
     confirm = dialog.get_by_role("button", name="Remove references")
     bounds = dialog.bounding_box()
@@ -1842,8 +1858,41 @@ def check_collection_removal(browser, url, width):
         page.get_by_role("complementary", name="Library navigation").get_by_role("button", name="Archive", exact=True).click()
     expect(page.locator(".paper-row")).to_have_count(2)
     if width <= 940:
-        page.get_by_role("button", name="Reference details", exact=True).click()
+        page.locator(".paper-row[data-active-row]").click()
     expect(page.get_by_role("button", name="Calibration PDF", exact=True)).to_be_visible()
+    page.close()
+
+
+def check_arxiv_download(browser, url):
+    page = browser.new_page(viewport={"width": 1360, "height": 800})
+    page.add_init_script(FIXTURE + """
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      let attached = false;
+      window.arxivRequests = [];
+      window.__TAURI_INTERNALS__.invoke = async (name, args) => {
+        if (name === 'research_action' && args.action.type === 'downloadArxivPdf') {
+          window.arxivRequests.push(args.action.reference);
+          if (window.arxivRequests.length === 1) throw 'No confirmed arXiv version was found for this DOI.';
+          attached = true;
+          return true;
+        }
+        const result = await invoke(name, args);
+        if (name === 'library_snapshot') {
+          result.references[0].fields.DOI = '10.48550/arxiv.2305.18290';
+          if (!attached) result.references[0].attachments = [];
+        }
+        return result;
+      };
+    """)
+    page.goto(url)
+    download = page.get_by_role("button", name="Download arXiv PDF")
+    expect(download).to_be_visible()
+    download.click()
+    expect(download).to_be_enabled()
+    download.click()
+    expect(page.get_by_role("button", name="Read paper")).to_be_visible()
+    expect(download).to_have_count(0)
+    assert page.evaluate("window.arxivRequests") == ["ref", "ref"]
     page.close()
 
 
@@ -1903,9 +1952,12 @@ def check_reference_deletion(browser, url):
     expect(page.locator('.paper-row[data-value="other"]')).to_be_visible()
     page.locator(".reference-tools summary").click()
     page.get_by_role("button", name="Select papers", exact=True).click()
-    deletion = page.get_by_role("button", name="Delete from library", exact=True)
+    actions = page.locator(".reference-tools summary")
+    actions.click()
+    deletion = page.locator(".reference-tools").get_by_role("button", name="Delete from library", exact=True)
     expect(deletion).to_be_disabled()
-    page.get_by_role("checkbox", name="Select all results").check()
+    page.get_by_role("button", name="Select all results", exact=True).click()
+    actions.click()
     deletion.click()
     dialog.get_by_role("button", name="Delete reference").click()
     expect(page.locator('.paper-row')).to_have_count(0)
@@ -1948,13 +2000,14 @@ def check_formatted_bibliography(browser, url, width):
     """)
     page.goto(url)
     page.locator(".reference-tools summary").click()
-    page.get_by_role("button", name="Select papers", exact=True).click()
-    page.get_by_role("checkbox", name="Select all results").check()
-    opener = page.get_by_role("button", name="Export selection")
+    page.get_by_role("button", name="Select all results", exact=True).click()
+    opener = page.locator(".reference-tools summary")
+    export = page.get_by_role("button", name="Export selection")
     dialog = page.get_by_role("dialog", name="Export references")
     style = dialog.get_by_role("combobox", name="Citation style")
 
     opener.press("Enter")
+    export.press("Enter")
     dialog.get_by_role("combobox", name="Format").select_option("formatted")
     # Cancel in the same event loop turn, before the worker can write.
     dialog.evaluate("""dialog => {
@@ -1968,6 +2021,7 @@ def check_formatted_bibliography(browser, url, width):
     preferred = "apa"
     for index, template in enumerate(("apa", "harvard1", "vancouver"), start=1):
         opener.press("Enter")
+        export.press("Enter")
         format_picker = dialog.get_by_role("combobox", name="Format")
         expect(format_picker).to_have_value("bibtex")
         format_picker.select_option("formatted")
@@ -2026,7 +2080,7 @@ def check_related_map(browser, url, width, height):
     """)
     page.goto(url)
     if width <= 940:
-        page.get_by_role("button", name="Reference details", exact=True).click()
+        page.locator(".paper-row[data-active-row]").click()
     page.get_by_role("button", name="Related papers", exact=True).click()
     dialog = page.get_by_role("dialog")
     graph = dialog.get_by_role("region", name="Related paper map")
@@ -2104,7 +2158,7 @@ def check_citing_dialog(browser, url, width, height):
     """)
     page.goto(url)
     if width <= 940:
-        page.get_by_role("button", name="Reference details", exact=True).click()
+        page.locator(".paper-row[data-active-row]").click()
     page.get_by_role("button", name="Related papers", exact=True).click()
     dialog = page.get_by_role("dialog")
     dialog.get_by_role("button", name="Cited by", exact=True).click()
@@ -2539,7 +2593,7 @@ def main():
         check_desktop_inspector_preference(browser, url)
         check_adjustable_sidebars(browser, url)
         print("Sidebar resizing, keyboard sizing, persisted widths and compact layout passed")
-        print("Desktop inspector collapse, persistent preference and consolidated actions passed")
+        print("Automatic desktop inspector and consolidated actions passed")
         print("Compact library passed visible rows, partial attachments, and details drawer keyboard navigation")
         check_persistent_citation_key(browser, url)
         print("Saved citation keys passed collision checking, reload, copy, export, and linked BibTeX")
@@ -2762,9 +2816,9 @@ def main():
             assert search.evaluate("field => [field.selectionStart, field.selectionEnd]") == [0, 11]
             main_tab = page.get_by_role("button", name="calibration.pdf", exact=True)
             expect(main_tab).to_be_visible()
-            details = page.get_by_role("button", name="Reference details", exact=True)
-            if details.get_attribute("aria-expanded") == "false":
-                details.press("Enter")
+            details = page.get_by_role("complementary", name="Reference details")
+            if not details.is_visible():
+                page.locator(".paper-row[data-active-row]").click()
             page.get_by_role("button", name="Method appendix", exact=True).click()
             page.wait_for_function("window.pdfLoads.length === 2")
             page.evaluate("window.finishPdf()")
@@ -3014,6 +3068,7 @@ def main():
         print("Direct multi-paper selection, batch filing and contextual actions passed")
         check_context_menus(browser, url)
         print("Context menus, keyboard navigation, folder rename, PDF copy and highlight passed")
+        check_arxiv_download(browser, url)
         check_reference_deletion(browser, url)
         print("Single folder removal, confirmed library deletion and bulk deletion passed")
         check_github_repository(browser, url)
