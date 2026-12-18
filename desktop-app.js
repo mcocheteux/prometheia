@@ -2974,6 +2974,27 @@ async function controls(target) {
       void loadStatsTopics();
       root.querySelector('#stats-scope')?.focus();
       break;
+    case 'group-openalex-source':
+      await desktop.openOpenAlexWork(value);
+      break;
+    case 'group-enrich': {
+      const draft = state.groupDraft;
+      if (draft.enriching) break;
+      draft.enriching = true;
+      const scope = draft.collection;
+      const control = groupsSurface(draft)?.querySelector('[data-desktop="group-enrich"]');
+      if (control) { control.disabled = true; control.textContent = 'Looking up citations…'; }
+      try {
+        const map = await desktop.citationMap(scope, true);
+        if (draft.collection === scope) draft.citationMap = { ...map, scope };
+      } catch (error) {
+        if (draft.citationMap && draft.collection === scope) draft.citationMap.openalex_message = error.message || String(error);
+      } finally {
+        draft.enriching = false;
+        if (groupsSurface(draft) && draft.kind === 'paper' && draft.collection === scope) loadGroups(draft);
+      }
+      break;
+    }
     case 'group-source':
       await researchFlow.startup({ type: 'open', source: { attachment: value, page } });
       break;

@@ -5,7 +5,7 @@ import { canvasMapThreshold, mapGroupRows, mapListPageSize, mountDenseGroupMap }
 
 const kinds = { paper: 'Papers', topic: 'Topics', author: 'Authors', tag: 'Tags' };
 const descriptions = {
-  paper: 'Directed DOI matches found in indexed local PDFs.',
+  paper: 'Citation links from indexed PDFs and OpenAlex.',
   topic: 'Recurring phrases in paper titles and abstracts.',
   author: 'Papers grouped by author name.',
   tag: 'Papers grouped by library tag.',
@@ -46,18 +46,23 @@ function groupLinks(groups) {
 
 export function citationMapGroups(map, query, showAll) {
   const term = query.trim().toLowerCase();
-  const linked = new Set(map.edges.flatMap(edge => [edge.from, edge.to]));
+  const edges = new Map(map.edges.map(edge => [JSON.stringify([edge.from, edge.to]), { ...edge }]));
+  for (const edge of map.openalex_edges ?? []) {
+    const key = JSON.stringify([edge.from, edge.to]);
+    edges.set(key, { ...edges.get(key), ...edge, openalex: true });
+  }
+  const linked = new Set([...edges.values()].flatMap(edge => [edge.from, edge.to]));
   const matches = term ? new Set(map.papers.filter(paper =>
     `${paper.title} ${paper.authors.join(' ')}`.toLowerCase().includes(term)).map(paper => paper.id)) : null;
   const visible = matches && new Set(matches);
-  if (matches) for (const edge of map.edges) {
+  if (matches) for (const edge of edges.values()) {
     if (matches.has(edge.from)) visible.add(edge.to);
     if (matches.has(edge.to)) visible.add(edge.from);
   }
   const groups = map.papers.filter(paper => (showAll || linked.has(paper.id)) && (!visible || visible.has(paper.id)))
     .map(paper => ({ key: paper.id, label: paper.title, authors: paper.authors, paper_count: 0, outgoing: [], isPaper: true }));
   const byId = new Map(groups.map(group => [group.key, group]));
-  for (const edge of map.edges) {
+  for (const edge of edges.values()) {
     const source = byId.get(edge.from);
     const target = byId.get(edge.to);
     if (!source || !target) continue;
@@ -89,14 +94,14 @@ function mapModel(groups) {
 function paperDetails(paper, neighbors) {
   const people = paper.authors.slice(0, 3).join(', ') + (paper.authors.length > 3 ? ' et al.' : '');
   return `<div class="map-selection-heading"><div class="paper-map-description"><h2>${escape(paper.label)}</h2>
-      ${people ? `<p>${escape(people)}</p>` : ''}<p>${neighbors.length} DOI link${neighbors.length === 1 ? '' : 's'}</p></div>
+      ${people ? `<p>${escape(people)}</p>` : ''}<p>${neighbors.length} citation link${neighbors.length === 1 ? '' : 's'}</p></div>
       <button type="button" class="icon-button" data-map-clear aria-label="Clear selection" title="Clear selection">${icon('close', 16)}</button></div>
     ${button('group-paper', 'View paper', 'arrow', 'primary small-button', value(paper.key))}
-    ${neighbors.length ? `<details class="map-selection-more"><summary>DOI connections ${icon('right', 14)}</summary>
+    ${neighbors.length ? `<details class="map-selection-more"><summary>Citation connections ${icon('right', 14)}</summary>
       <ul class="map-citation-links">${neighbors.map(({ index, label, mention, outgoing }) =>
-        `<li><small>${outgoing ? 'Mentions' : 'Mentioned by'}</small><button type="button" class="map-neighbor-row" data-map-select="${index}">
+        `<li><small>${mention.openalex ? (outgoing ? 'Cites' : 'Cited by') : (outgoing ? 'Mentions' : 'Mentioned by')} · ${mention.openalex ? (mention.attachment_id ? 'OpenAlex + PDF' : 'OpenAlex') : 'PDF DOI'}</small><button type="button" class="map-neighbor-row" data-map-select="${index}">
           <span>${escape(label)}</span>${icon('right', 14)}</button>
-          ${button('group-source', `Open source page ${mention.page}`, 'paper', 'map-source-link', `${value(mention.attachment_id)} data-page="${mention.page}"`)}
+          ${mention.attachment_id ? button('group-source', `Open source page ${mention.page}`, 'paper', 'map-source-link', `${value(mention.attachment_id)} data-page="${mention.page}"`) : button('group-openalex-source', 'Open in OpenAlex', 'link', 'map-source-link', value(mention.work_id))}
         </li>`).join('')}</ul></details>` : ''}`;
 }
 
@@ -167,11 +172,11 @@ export function researchGroupsForm(header, draft) {
     <div class="research-group-results" aria-busy="${draft.loading || draft.opening}">${researchGroupResults(draft)}</div>`;
 }
 
-export function researchGroupResults({ groups, loading, error, query, opening, view, selectedGroup, paperTitles, showAll, listPage = 0, kind, citationMap }) {
+export function researchGroupResults({ groups, loading, error, query, opening, view, selectedGroup, paperTitles, showAll, listPage = 0, kind, citationMap, enriching }) {
   if (error) return `<p class="form-error" role="alert">${escape(error)}</p>
     ${button('group-retry', 'Retry', '', 'secondary small-button')}`;
   if (loading) return '<p class="muted" role="status">Finding groups…</p>';
-  const coverage = kind === 'paper' && citationMap ? `<div class="map-caption map-coverage"><span>${citationMap.indexed_papers.toLocaleString()} of ${citationMap.papers.length.toLocaleString()} papers indexed · ${citationMap.edges.length.toLocaleString()} DOI link${citationMap.edges.length === 1 ? '' : 's'}</span>${button('filter', 'Index PDFs', '', 'secondary small-button', value('pdf-search'))}</div>` : '';
+  const coverage = kind === 'paper' && citationMap ? `<div class="map-caption map-coverage"><span>${citationMap.indexed_papers.toLocaleString()} of ${citationMap.papers.length.toLocaleString()} papers indexed · ${citationMap.edges.length.toLocaleString()} DOI link${citationMap.edges.length === 1 ? '' : 's'}</span><span>${citationMap.openalex_checked ?? 0}/${citationMap.openalex_eligible ?? 0} DOIs checked in OpenAlex · ${(citationMap.openalex_edges ?? []).length.toLocaleString()} citation links</span><div class="research-group-kinds">${button('filter', 'Index PDFs', '', 'secondary small-button', value('pdf-search'))}${button('group-enrich', enriching ? 'Looking up citations…' : 'Enrich with OpenAlex', '', 'secondary small-button', `${enriching || !citationMap.openalex_eligible ? 'disabled' : ''} title="Send DOI identifiers in this scope to OpenAlex and cache the citation links locally"`)}</div></div>${citationMap.openalex_message ? `<p class="muted" role="status">${escape(citationMap.openalex_message)} Cached links remain available.</p>` : ''}` : '';
   if (!groups.length) {
     if (kind === 'paper') return quiet(query.trim() ? 'No papers match that search.' : 'No connected papers in this scope. Show all papers or index more PDFs.') + coverage;
     return `<p class="muted" role="status">${query.trim() ? 'No groups match that name.' :
@@ -208,7 +213,7 @@ export function researchGroupResults({ groups, loading, error, query, opening, v
           <button type="button" data-map-page="next" class="icon-button" aria-label="Next groups">${icon('right', 16)}</button>
         </div>` : ''}</section></details>`,
     })}<div class="map-caption"><span><strong>${shown.length.toLocaleString()}</strong> ${paperMode ? (shown.length === 1 ? 'paper' : 'papers') : (shown.length === 1 ? 'group' : 'groups')}</span>
-      <span class="map-legend"><i class="map-legend-node"></i>${paperMode ? 'Node size = DOI links' : 'Group size = papers'}${links.length ? `<i class="map-legend-edge"></i>${paperMode ? 'DOI mentions · select a paper to see direction' : 'Shared example papers'}` : paperMode ? ' · No DOI matches' : ''}</span>
+      <span class="map-legend"><i class="map-legend-node"></i>${paperMode ? 'Node size = citation links' : 'Group size = papers'}${links.length ? `<i class="map-legend-edge"></i>${paperMode ? 'Citations · select a paper to see direction' : 'Shared example papers'}` : paperMode ? ' · No citation links' : ''}</span>
       </div>${coverage}`;
   }
   const pages = Math.ceil(groups.length / listPageSize);

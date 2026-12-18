@@ -2,7 +2,7 @@ mod sync;
 pub use sync::{SyncReport, SyncSide, SyncStatus, SyncTarget, cloud};
 mod agent;
 pub use agent::{
-    AgentAccess, AgentLibrary, CitationMap, AgentProjectDraft, AgentProjectProposal, DraftEvidence, DraftSearch, ProposalReview, ReviewedEvidence, EvidenceBatch, EvidenceQuery, LibraryPassages, PaperGraph, PaperNeighborhood, PassageFilter, PassageSearch, ResearchGroup,
+    AgentAccess, AgentLibrary, CitationMap, CitationMapPaper, AgentProjectDraft, AgentProjectProposal, DraftEvidence, DraftSearch, ProposalReview, ReviewedEvidence, EvidenceBatch, EvidenceQuery, LibraryPassages, PaperGraph, PaperNeighborhood, PassageFilter, PassageSearch, ResearchGroup,
     ResearchGroupRef, ResearchGroups, ScopedPage, ScopedPdf,
 };
 mod folder_move;

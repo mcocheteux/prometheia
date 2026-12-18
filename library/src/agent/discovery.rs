@@ -109,24 +109,25 @@ struct LibraryPassage {
 
 #[derive(Serialize)]
 pub struct CitationMap {
-    papers: Vec<CitationMapPaper>,
-    edges: Vec<CitationMapEdge>,
-    indexed_papers: usize,
+    pub papers: Vec<CitationMapPaper>,
+    pub edges: Vec<CitationMapEdge>,
+    pub indexed_papers: usize,
 }
 
 #[derive(Serialize)]
-struct CitationMapPaper {
-    id: String,
-    title: String,
-    authors: Vec<String>,
+pub struct CitationMapPaper {
+    pub id: String,
+    pub title: String,
+    pub authors: Vec<String>,
+    pub doi: Option<String>,
 }
 
 #[derive(Serialize)]
-struct CitationMapEdge {
-    from: String,
-    to: String,
-    attachment_id: String,
-    page: u32,
+pub struct CitationMapEdge {
+    pub from: String,
+    pub to: String,
+    pub attachment_id: String,
+    pub page: u32,
 }
 
 #[derive(Serialize)]
@@ -918,13 +919,15 @@ impl crate::Library {
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let doi: Option<String> = row.get(3)?;
-            if let Some(doi) = doi.as_deref().and_then(valid_doi) {
-                by_doi.entry(doi).or_default().push(id.clone());
+            let doi = doi.as_deref().and_then(valid_doi);
+            if let Some(doi) = &doi {
+                by_doi.entry(doi.clone()).or_default().push(id.clone());
             }
             papers.push(CitationMapPaper {
                 id,
                 title: row.get(1)?,
                 authors: serde_json::from_str(&row.get::<_, String>(2)?)?,
+                doi,
             });
         }
         let mut graph = CitationMap { papers, edges: Vec::new(), indexed_papers: 0 };

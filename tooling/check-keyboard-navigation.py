@@ -794,7 +794,10 @@ def check_paper_citation_map(browser, url, width):
                    {id:'second',title:'Optical method',authors:['Grace Hopper']},
                    {id:'third',title:'Unlinked paper',authors:[]}],
           edges: [{from:'ref',to:'second',attachment_id:'pdf',page:1}],
-          indexed_papers: 1
+          indexed_papers: 1,
+          openalex_checked: args.enrich ? 3 : 0,
+          openalex_eligible: 3,
+          openalex_edges: args.enrich ? [{from:'ref',to:'second',work_id:'W1'},{from:'second',to:'third',work_id:'W2'}] : []
         };
         if (name === 'research_groups') return [{key:'optics',label:'Optics',paper_count:1}];
         const result = await invoke(name, args);
@@ -817,7 +820,7 @@ def check_paper_citation_map(browser, url, width):
     expect(page.get_by_role("region", name="Selected paper")).to_be_hidden()
     graph.get_by_role("button", name="Calibration study", exact=True).click()
     panel=page.get_by_role("region", name="Selected paper")
-    expect(panel).to_contain_text("1 DOI link")
+    expect(panel).to_contain_text("1 citation link")
     expect(panel.get_by_role("button", name="View paper")).to_be_visible()
     panel.locator(".map-selection-more summary").click()
     expect(panel).to_contain_text("Mentions")
@@ -837,6 +840,15 @@ def check_paper_citation_map(browser, url, width):
     page.get_by_role("searchbox", name="Find a paper").fill("Unlinked")
     expect(graph.locator("[data-map-node]")).to_have_count(1)
     expect(graph.get_by_role("button", name="Unlinked paper")).to_be_visible()
+    page.get_by_role("searchbox", name="Find a paper").fill("")
+    expect(graph.locator("[data-map-node]")).to_have_count(3)
+    page.get_by_role("button", name="Enrich with OpenAlex").click()
+    expect(graph.locator("[data-map-from][marker-end]")).to_have_count(2)
+    graph.get_by_role("button", name="Optical method", exact=True).click()
+    panel.locator(".map-selection-more summary").click()
+    expect(panel).to_contain_text("OpenAlex + PDF")
+    expect(panel.get_by_role("button", name="Open in OpenAlex")).to_be_visible()
+    expect(panel.get_by_role("button", name="Open source page 1")).to_be_visible()
     page.close()
 
 

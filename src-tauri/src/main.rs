@@ -734,8 +734,14 @@ fn open_openalex_work(id: String) -> Result<(), String> {
 async fn citation_map(
     directory: State<'_, DataDirectory>,
     collection: Option<String>,
-) -> Result<prometheia_library::CitationMap, String> {
-    run(directory, move |library| library.citation_map(collection.as_deref())).await
+    enrich: Option<bool>,
+) -> Result<openalex::EnrichedCitationMap, String> {
+    let directory = directory.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = directory.open()?;
+        let local = library.citation_map(collection.as_deref()).map_err(|error| error.to_string())?;
+        Ok(openalex::enrich_citation_map(local, &directory.path, enrich.unwrap_or(false)))
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
