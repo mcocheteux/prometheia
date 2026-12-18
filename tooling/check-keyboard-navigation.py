@@ -706,10 +706,13 @@ def check_full_group_map(browser, url, width):
     assert graph.locator('[data-map-anchor]').count() == 0
     assert graph.locator('[data-map-from]').count() > 0
     if width >= 1050:
+        expect(page.get_by_role("region", name="Selected group")).to_be_hidden()
+        page.locator(".map-group-browser summary").click()
         page.get_by_role("list", name="Map groups").get_by_role("button", name="Topic 42 1").click()
         expect(graph.get_by_role("button", name="Topic 42", exact=True)).to_have_attribute("aria-pressed", "true")
         expect(page.get_by_role("region", name="Selected group")).to_contain_text("Topic 42")
         expect(graph.locator(".map-neighbor")).not_to_have_count(0)
+        page.get_by_role("region", name="Selected group").locator(".map-selection-more summary").click()
         page.get_by_role("region", name="Selected group").locator(".map-neighbor-row").first.click()
         expect(graph.get_by_role("button", name="Topic 42", exact=True)).to_have_attribute("aria-pressed", "false")
         graph.press("Escape")
@@ -757,11 +760,14 @@ def check_dense_group_map(browser, url, width):
     expect(page.get_by_role("button", name="Show all groups")).to_have_attribute("aria-pressed", "true")
     expect(page.locator(".map-caption")).to_contain_text("2,500 groups")
     expect(graph.locator("[data-map-node]")).to_have_count(0)
+    expect(page.get_by_role("region", name="Selected group")).to_be_hidden()
+    page.locator(".map-group-browser summary").click()
     expect(page.get_by_role("list", name="Map groups").locator("li")).to_have_count(50)
     page.get_by_role("button", name="Next groups", exact=True).click()
     page.get_by_role("list", name="Map groups").get_by_role("button", name="Topic 51 1", exact=True).click()
     expect(page.get_by_role("region", name="Selected group")).to_contain_text("Topic 51")
     assert graph.evaluate("(map) => map.scrollWidth > map.clientWidth")
+    page.get_by_role("button", name="Clear selection").click()
     page.get_by_role("button", name="Fit map").click()
     canvas.hover(position={"x": 85, "y": 75})
     page.mouse.wheel(0, -600)
@@ -775,6 +781,62 @@ def check_dense_group_map(browser, url, width):
     page.get_by_role("searchbox", name="Find a group").fill("Topic 2500")
     expect(graph.get_by_role("button", name="Topic 2500", exact=True)).to_be_visible()
     expect(graph.locator("canvas")).to_have_count(0)
+    page.close()
+
+
+def check_paper_citation_map(browser, url, width):
+    page = browser.new_page(viewport={"width": width, "height": 700}, reduced_motion="reduce")
+    page.add_init_script(FIXTURE + """
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      window.__TAURI_INTERNALS__.invoke = async (name, args) => {
+        if (name === 'citation_map') return {
+          papers: [{id:'ref',title:'Calibration study',authors:['Ada Lovelace']},
+                   {id:'second',title:'Optical method',authors:['Grace Hopper']},
+                   {id:'third',title:'Unlinked paper',authors:[]}],
+          edges: [{from:'ref',to:'second',attachment_id:'pdf',page:1}],
+          indexed_papers: 1
+        };
+        if (name === 'research_groups') return [{key:'optics',label:'Optics',paper_count:1}];
+        const result = await invoke(name, args);
+        if (name === 'library_snapshot') result.references.push({...result.references[0],
+          id:'second',title:'Optical method',authorLists:[],authors:[],attachments:[],annotations:[]});
+        return result;
+      };
+    """)
+    page.goto(url)
+    if width <= 940:
+        page.get_by_role("combobox", name="Library views").select_option("research-map")
+    else:
+        page.get_by_role("button", name="Research map", exact=True).click()
+    page.get_by_role("button", name="Papers", exact=True).click()
+    graph=page.get_by_role("region", name="Paper citation map")
+    expect(graph.locator("[data-map-node]")).to_have_count(3)
+    expect(graph.locator("[data-map-from][marker-end]")).to_have_count(1)
+    expect(page.get_by_text("1 of 3 papers indexed · 1 DOI link")).to_be_visible()
+    expect(page.get_by_role("button", name="Index PDFs", exact=True)).to_be_visible()
+    expect(page.get_by_role("region", name="Selected paper")).to_be_hidden()
+    graph.get_by_role("button", name="Calibration study", exact=True).click()
+    panel=page.get_by_role("region", name="Selected paper")
+    expect(panel).to_contain_text("1 DOI link")
+    expect(panel.get_by_role("button", name="View paper")).to_be_visible()
+    panel.locator(".map-selection-more summary").click()
+    expect(panel).to_contain_text("Mentions")
+    expect(panel.get_by_role("button", name="Open source page 1")).to_be_visible()
+    panel.get_by_role("button", name="Optical method", exact=True).click()
+    panel.locator(".map-selection-more summary").click()
+    expect(panel).to_contain_text("Mentioned by")
+    page.get_by_role("button", name="Clear selection").click()
+    expect(panel).to_be_hidden()
+    page.get_by_role("button", name="Show all papers").click()
+    expect(graph.locator("[data-map-node]")).to_have_count(2)
+    page.get_by_role("button", name="Show all papers").click()
+    expect(graph.locator("[data-map-node]")).to_have_count(3)
+    page.get_by_role("searchbox", name="Find a paper").fill("Calibration")
+    expect(graph.locator("[data-map-node]")).to_have_count(2)
+    expect(graph.locator("[data-map-from][marker-end]")).to_have_count(1)
+    page.get_by_role("searchbox", name="Find a paper").fill("Unlinked")
+    expect(graph.locator("[data-map-node]")).to_have_count(1)
+    expect(graph.get_by_role("button", name="Unlinked paper")).to_be_visible()
     page.close()
 
 
@@ -806,6 +868,7 @@ def check_stats_workspace(browser, url, width):
     expect(page.locator(".stats-summary dd").first).to_have_text("1")
     page.get_by_role("button", name="Optical calibration 1").click()
     expect(page.locator("#map-scope")).to_have_value("calibration")
+    page.get_by_role("region", name="Selected group").locator(".map-selection-more summary").click()
     expect(page.get_by_role("region", name="Selected group").get_by_role("button", name="Calibration study")).to_be_visible()
     page.get_by_role("button", name="View papers").click()
     expect(page.get_by_role("heading", name="Optical calibration", exact=True)).to_be_visible()
@@ -2032,6 +2095,8 @@ def main():
             print(f"Full map, wheel zoom, pan and List passed at {width}px")
             check_dense_group_map(browser, url, width)
             print(f"Dense canvas map, paging, zoom and search passed at {width}px")
+            check_paper_citation_map(browser, url, width)
+            print(f"Paper citation map and source-page links passed at {width}px")
             check_stats_workspace(browser, url, width)
             print(f"Library stats and Research map passed at {width}px")
         check_library_pdf_preview(browser, url)

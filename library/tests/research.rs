@@ -678,3 +678,37 @@ fn the_full_research_map_includes_repeated_and_single_paper_groups() {
     assert_eq!(library.all_research_groups("tag", None, Some(&folder)).unwrap().len(), 1);
     assert_eq!(library.all_research_groups("tag", Some("lone"), None).unwrap().len(), 1);
 }
+
+#[test]
+fn paper_citation_map_matches_local_dois_and_keeps_source_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = Library::open(dir.path()).unwrap();
+    let db = Connection::open(dir.path().join("library.sqlite")).unwrap();
+    let folder = library.create_collection("Focused", None).unwrap();
+    for (id, doi) in [("source", "10.1234/source"), ("target", "10.1234/target"), ("other", "10.1234/other")] {
+        db.execute(
+            "INSERT INTO refs (id,title,kind,authors,fields,tags) VALUES (?1,?1,'journalArticle','[]',?2,'[]')",
+            params![id, json!({"DOI":doi}).to_string()],
+        ).unwrap();
+    }
+    library.file_references(&["source".into(), "target".into()], &folder).unwrap();
+    let digest = "a".repeat(64);
+    db.execute("INSERT INTO attachments (id,reference_id,title,filename,digest) VALUES ('source-pdf','source','PDF','source.pdf',?1)", [&digest]).unwrap();
+    library.index_pdf(&digest, &[
+        "The source DOI is 10.1234/source. References mention 10.1234/TARGET. Also 10.1234/missing.".into(),
+        "Repeated citation 10.1234/target and another 10.1234/other.".into(),
+    ], false).unwrap();
+    let full = serde_json::to_value(library.citation_map(None).unwrap()).unwrap();
+    assert_eq!(full["papers"].as_array().unwrap().len(), 3);
+    assert_eq!(full["indexed_papers"], 1);
+    let edges = full["edges"].as_array().unwrap();
+    assert_eq!(edges.len(), 2);
+    let target = edges.iter().find(|edge| edge["to"] == "target").unwrap();
+    assert_eq!(target["from"], "source");
+    assert_eq!(target["attachment_id"], "source-pdf");
+    assert_eq!(target["page"], 1);
+    let scoped = serde_json::to_value(library.citation_map(Some(&folder)).unwrap()).unwrap();
+    assert_eq!(scoped["papers"].as_array().unwrap().len(), 2);
+    assert_eq!(scoped["edges"].as_array().unwrap().len(), 1);
+    assert_eq!(scoped["edges"][0]["to"], "target");
+}

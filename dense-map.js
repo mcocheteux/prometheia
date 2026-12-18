@@ -39,7 +39,7 @@ function spatialIndex(positions) {
 
 // Large maps use one viewport-sized canvas. Only visible nodes are drawn at
 // higher zoom levels, and idle maps have no animation or polling loop.
-export function mountDenseGroupMap(form, { groups, positions, links, selected, renderDetails, camera }) {
+export function mountDenseGroupMap(form, { groups, positions, links, selected, renderDetails, camera, directed = false }) {
   const viewport = form.querySelector('.paper-map-viewport');
   const plane = viewport.firstElementChild;
   const canvas = plane.querySelector('canvas');
@@ -207,6 +207,28 @@ export function mountDenseGroupMap(form, { groups, positions, links, selected, r
       context.globalAlpha = active ? 1 : selected >= 0 ? .25 : .55;
       context.lineWidth = active ? 1.65 : .7;
       context.stroke();
+      if (directed && (active || (!cached && visible.length <= 60))) {
+        context.beginPath();
+        for (const { from, to } of edges) {
+          if ((from === selected || to === selected) !== active) continue;
+          const a = positions[from];
+          const b = positions[to];
+          const dx = (b.x - a.x) * sx;
+          const dy = (b.y - a.y) * sy;
+          const length = Math.hypot(dx, dy);
+          if (length < 20) continue;
+          const ux = dx / length;
+          const uy = dy / length;
+          const x = a.x * sx - left + dx * .65;
+          const y = a.y * sy - top + dy * .65;
+          context.moveTo(x, y);
+          context.lineTo(x - ux * 7 - uy * 3, y - uy * 7 + ux * 3);
+          context.lineTo(x - ux * 7 + uy * 3, y - uy * 7 - ux * 3);
+          context.closePath();
+        }
+        context.fillStyle = active ? colors.strong : colors.line;
+        context.fill();
+      }
     }
     for (const emphasized of cached ? [true] : [false, true]) {
       context.beginPath();
@@ -279,6 +301,7 @@ export function mountDenseGroupMap(form, { groups, positions, links, selected, r
     }
     viewport.classList.toggle('map-has-selection', index >= 0);
     details.innerHTML = renderDetails(index);
+    details.hidden = index < 0;
     updateList();
     const row = list.querySelector('[aria-pressed="true"]');
     if (row) {
@@ -396,12 +419,17 @@ export function mountDenseGroupMap(form, { groups, positions, links, selected, r
     }
   });
   side.addEventListener('click', event => {
+    if (event.target.closest('[data-map-clear]')) {
+      select(-1);
+      viewport.focus({ preventScroll: true });
+      return;
+    }
     const group = event.target.closest('[data-map-select]');
     if (group) {
-      const fromList = group.matches('.map-group-select');
+      const browser = group.closest('.map-group-browser');
       select(Number(group.dataset.mapSelect), true);
-      if (fromList) list.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
-      else viewport.focus({ preventScroll: true });
+      if (browser) browser.open = false;
+      viewport.focus({ preventScroll: true });
       return;
     }
     const next = event.target.closest('[data-map-page]');

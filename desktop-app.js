@@ -10,7 +10,7 @@ import { localPdfForm } from './local-pdf-ui.js';
 import { bibliographyImportForm } from './bibliography-import-ui.js';
 import { mountPaperMap, paperGraphForm } from './paper-graph-ui.js';
 import { collectionScope, libraryStats } from './library-stats.js';
-import { mountGroupMap, researchGroupResults, researchGroupsForm } from './research-groups-ui.js';
+import { citationMapGroups, mountGroupMap, researchGroupResults, researchGroupsForm } from './research-groups-ui.js';
 import { linkedBibliography } from './linked-bibtex.js';
 import { citationStyles, cslJsonBibliography, cslRecord } from './csl.js';
 import { sanitizeBibliographyMarkup } from './citation-markup.js';
@@ -2257,7 +2257,19 @@ function loadGroups(draft, delay = 0) {
   draft.timer = setTimeout(async () => {
     if (!groupsSurface(draft)) return;
     try {
-      const groups = await desktop.researchGroups(draft.kind, draft.query.trim() || null, draft.collection, draft.showAll);
+      let groups;
+      if (draft.kind === 'paper') {
+        const scope = draft.collection;
+        let map = draft.citationMap;
+        if (!map || map.scope !== scope) {
+          const result = await desktop.citationMap(scope);
+          if (draft.request !== request) return;
+          map = draft.citationMap = { ...result, scope };
+        }
+        groups = citationMapGroups(map, draft.query, draft.showAll);
+      } else {
+        groups = await desktop.researchGroups(draft.kind, draft.query.trim() || null, draft.collection, draft.showAll);
+      }
       if (draft.request === request) {
         draft.groups = groups;
         if (draft.paperTitles && draft.query.trim()) {
@@ -2616,6 +2628,7 @@ async function refreshLibrary() {
     const scope = state.library.collections.find(row => row.id === draft.collection);
     draft.collection = scope?.id ?? null;
     draft.collectionName = scope?.name || 'your library';
+    draft.citationMap = undefined;
     mapPaperTitles(draft);
     if (groupsSurface(draft)) loadGroups(draft);
     else draft.loading = true;
@@ -2734,6 +2747,10 @@ function selectFilter(filter, referenceId) {
   if (filter === 'research-map') {
     state.groupDraft ??= groupDraft();
     mapPaperTitles(state.groupDraft);
+    if (state.groupDraft.kind === 'paper') {
+      state.groupDraft.citationMap = undefined;
+      state.groupDraft.loading = true;
+    }
   }
   state.selected = referenceId || visibleReferences()[0]?.id;
   if (filter === 'research-map' || filter === 'library-stats') window.scrollTo(0, 0);
@@ -2957,6 +2974,9 @@ async function controls(target) {
       void loadStatsTopics();
       root.querySelector('#stats-scope')?.focus();
       break;
+    case 'group-source':
+      await researchFlow.startup({ type: 'open', source: { attachment: value, page } });
+      break;
     case 'group-paper':
       selectFilter(state.groupDraft.collection || 'library', value);
       break;
@@ -2973,6 +2993,7 @@ async function controls(target) {
       const field = command === 'group-kind' ? 'kind' : 'view';
       if (draft[field] === value) break;
       draft[field] = value;
+      if (field === 'kind' && value === 'paper') draft.showAll = true;
       const focus = `[data-desktop="${command}"][aria-pressed="true"]`;
       render(focus);
       if (field === 'kind') loadGroups(draft);

@@ -731,6 +731,14 @@ fn open_openalex_work(id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn citation_map(
+    directory: State<'_, DataDirectory>,
+    collection: Option<String>,
+) -> Result<prometheia_library::CitationMap, String> {
+    run(directory, move |library| library.citation_map(collection.as_deref())).await
+}
+
+#[tauri::command]
 async fn research_groups(
     directory: State<'_, DataDirectory>,
     kind: String,
@@ -930,6 +938,7 @@ fn main() {
             related_papers,
             citing_works,
             open_openalex_work,
+            citation_map,
             research_groups,
             research_group_papers,
             research_clipboard::copy_research_content,

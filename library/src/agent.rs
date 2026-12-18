@@ -2,7 +2,7 @@ mod author_names;
 mod citations;
 pub(crate) use citations::{is_author, metadata_aliases};
 mod discovery;
-pub use discovery::{EvidenceBatch, EvidenceQuery, LibraryPassages, PaperGraph, PaperNeighborhood, PassageFilter, PassageSearch};
+pub use discovery::{CitationMap, EvidenceBatch, EvidenceQuery, LibraryPassages, PaperGraph, PaperNeighborhood, PassageFilter, PassageSearch};
 mod groups;
 mod proposals;
 pub(crate) use proposals::pending_count as project_proposal_count;

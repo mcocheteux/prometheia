@@ -108,6 +108,28 @@ struct LibraryPassage {
 }
 
 #[derive(Serialize)]
+pub struct CitationMap {
+    papers: Vec<CitationMapPaper>,
+    edges: Vec<CitationMapEdge>,
+    indexed_papers: usize,
+}
+
+#[derive(Serialize)]
+struct CitationMapPaper {
+    id: String,
+    title: String,
+    authors: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct CitationMapEdge {
+    from: String,
+    to: String,
+    attachment_id: String,
+    page: u32,
+}
+
+#[derive(Serialize)]
 pub struct PaperGraph {
     seed_id: String,
     papers: Vec<AgentPaper>,
@@ -766,13 +788,7 @@ fn referenced_papers_graph(
             let page: u32 = row.get(0)?;
             let text: String = row.get(1)?;
             for (candidate, start) in page_dois(&text) {
-                let folded = candidate.to_ascii_lowercase();
-                let matching = std::iter::successors(Some(folded.as_str()), |part| {
-                    part.strip_suffix(DOI_TRAILING_PUNCTUATION)
-                        .filter(|shorter| !shorter.ends_with('/'))
-                })
-                .find_map(|doi| by_doi.get(doi).map(|ids| (doi, ids)));
-                let Some((doi, ids)) = matching else { continue };
+                let Some((doi, ids)) = matching_doi(candidate, &by_doi) else { continue };
                 for id in ids {
                     if !seen.insert(id) {
                         continue;
@@ -800,6 +816,20 @@ fn referenced_papers_graph(
         }
     }
     Ok(graph)
+}
+
+fn matching_doi<'a>(
+    candidate: &str,
+    by_doi: &'a BTreeMap<String, Vec<String>>,
+) -> Option<(&'a str, &'a [String])> {
+    let folded = candidate.to_ascii_lowercase();
+    std::iter::successors(Some(folded.as_str()), |part| {
+        part.strip_suffix(DOI_TRAILING_PUNCTUATION)
+            .filter(|shorter| !shorter.ends_with('/'))
+    })
+    .find_map(|doi| {
+        by_doi.get_key_value(doi).map(|(key, ids)| (key.as_str(), ids.as_slice()))
+    })
 }
 
 fn page_dois(text: &str) -> impl Iterator<Item = (&str, usize)> {
@@ -862,6 +892,88 @@ fn doi_excerpt(text: &str, doi: &str) -> Option<String> {
         return Some(excerpt_at(text, start, end));
     }
     None
+}
+
+// The whole-library paper map scans DOI-bearing indexed pages once, rather than
+// running one related-paper lookup per reference. It stays local and preserves
+// the attachment and physical page of every first verified match.
+impl crate::Library {
+    pub fn citation_map(&self, collection: Option<&str>) -> Result<CitationMap> {
+        let mut connection = self.connect()?;
+        let tx = connection.transaction()?;
+        const SCOPE: &str = "
+            SELECT r.id FROM refs r
+            WHERE r.kind<>'note' AND NOT EXISTS (SELECT 1 FROM merged_refs WHERE alias=r.id)
+            AND (?1 IS NULL OR r.id IN (
+                SELECT coalesce(merged_refs.keeper,m.reference_id) FROM memberships m
+                LEFT JOIN merged_refs ON merged_refs.alias=m.reference_id WHERE m.collection_id=?1
+            ))";
+        let mut metadata = tx.prepare(&format!(
+            "SELECT r.id,r.title,r.authors,json_extract(r.fields,'$.DOI') FROM refs r
+             WHERE r.id IN ({SCOPE}) ORDER BY r.id"
+        ))?;
+        let mut rows = metadata.query([collection])?;
+        let mut papers = Vec::new();
+        let mut by_doi: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let doi: Option<String> = row.get(3)?;
+            if let Some(doi) = doi.as_deref().and_then(valid_doi) {
+                by_doi.entry(doi).or_default().push(id.clone());
+            }
+            papers.push(CitationMapPaper {
+                id,
+                title: row.get(1)?,
+                authors: serde_json::from_str(&row.get::<_, String>(2)?)?,
+            });
+        }
+        let mut graph = CitationMap { papers, edges: Vec::new(), indexed_papers: 0 };
+        if !has_pdf_index(&tx)? {
+            return Ok(graph);
+        }
+        let eligible = format!(
+            "SELECT coalesce(m.keeper,a.reference_id) AS source, a.digest, min(a.id) AS attachment
+             FROM attachments a LEFT JOIN merged_refs m ON m.alias=a.reference_id
+             JOIN pdf_indexed i ON i.digest=a.digest
+             WHERE i.pages>0 AND coalesce(m.keeper,a.reference_id) IN ({SCOPE})
+             GROUP BY source,a.digest"
+        );
+        graph.indexed_papers = tx.query_row(
+            &format!("SELECT COUNT(DISTINCT source) FROM ({eligible})"), [collection], |row| row.get(0)
+        )?;
+        if by_doi.is_empty() || graph.indexed_papers == 0 {
+            return Ok(graph);
+        }
+        let mut pages = tx.prepare(&format!(
+            "WITH eligible AS ({eligible})
+             SELECT e.source,e.attachment,p.page,p.text
+             FROM pdf_page_text p JOIN eligible e ON e.digest=p.digest
+             WHERE pdf_page_text MATCH ?2 ORDER BY p.rowid,e.source"
+        ))?;
+        let mut rows = pages.query(params![collection, r#"text: "10""#])?;
+        let mut seen = BTreeSet::new();
+        while let Some(row) = rows.next()? {
+            let source: String = row.get(0)?;
+            let attachment: String = row.get(1)?;
+            let page: u32 = row.get(2)?;
+            let text: String = row.get(3)?;
+            for (candidate, _) in page_dois(&text) {
+                let Some((_, targets)) = matching_doi(candidate, &by_doi) else { continue };
+                // A paper's own DOI (including duplicate records with that DOI) is not a citation.
+                if targets.contains(&source) {
+                    continue;
+                }
+                for target in targets {
+                    if seen.insert((source.clone(), target.clone())) {
+                        graph.edges.push(CitationMapEdge {
+                            from: source.clone(), to: target.clone(), attachment_id: attachment.clone(), page,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(graph)
+    }
 }
 
 impl crate::Library {
