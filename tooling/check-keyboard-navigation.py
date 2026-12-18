@@ -676,6 +676,15 @@ def check_sidebar_and_shortcuts(browser, url, width):
     expect(shortcuts).to_be_focused()
     page.keyboard.press("F1")
     expect(dialog).to_be_visible()
+    page.keyboard.press("Escape")
+    if width > 940:
+        side.get_by_role("button", name="Research projects", exact=True).click()
+    else:
+        side.get_by_role("combobox", name="Library views").select_option("projects")
+    expect(page.get_by_role("heading", name="Research projects")).to_be_visible()
+    expect(page.locator("#desktop-query")).to_have_count(0)
+    page.keyboard.press("Control+k")
+    expect(page.get_by_role("textbox", name="Search your library")).to_be_focused()
     page.close()
 
 def check_full_group_map(browser, url, width):

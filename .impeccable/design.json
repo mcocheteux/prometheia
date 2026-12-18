@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-18T10:54:50.350399+00:00",
+  "generatedAt": "2026-12-18T12:08:06.147375+00:00",
   "title": "Design System: Prometheia",
   "extensions": {
     "colorMeta": {
@@ -415,7 +415,7 @@
       "refersTo": "button-primary",
       "description": "Commit the current workspace action.",
       "html": "<button class=\"ds-primary\">Save access</button>",
-      "css": ".ds-primary{font-family:\"DM Sans\",system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:39px;padding:0 13px;border:1px solid transparent;border-radius:10px;font-size:.85rem;font-weight:680;background:#2448df;color:white;cursor:pointer}.ds-primary:hover{background:#1d38b4;color:white}.ds-primary:focus-visible{outline:2px solid #2448df;outline-offset:3px}.ds-primary:active{background:#1d38b4}.ds-primary:disabled{opacity:.48;cursor:default}"
+      "css": ".ds-primary{font-family:\"DM Sans\",system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:39px;padding:0 13px;border:1px solid transparent;border-radius:10px;font-size:.85rem;font-weight:630;background:#2448df;color:white;cursor:pointer}.ds-primary:hover{background:#1d38b4;color:white}.ds-primary:focus-visible{outline:2px solid #2448df;outline-offset:3px}.ds-primary:active{background:#1d38b4}.ds-primary:disabled{opacity:.48;cursor:default}"
     },
     {
       "name": "Secondary action",
@@ -423,7 +423,7 @@
       "refersTo": "button-secondary",
       "description": "Supporting actions and navigation.",
       "html": "<button class=\"ds-secondary\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6\"/></svg>View papers</button>",
-      "css": ".ds-secondary{font-family:\"DM Sans\",system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:39px;padding:0 13px;border:1px solid transparent;border-radius:10px;font-size:.85rem;font-weight:680;background:#f0f2f7;color:#141622;cursor:pointer}.ds-secondary:hover{background:#eaf0ff;color:#1d38b4}.ds-secondary:focus-visible{outline:2px solid #2448df;outline-offset:3px}.ds-secondary:active{background:#eaf0ff}.ds-secondary:disabled{opacity:.48;cursor:default}"
+      "css": ".ds-secondary{font-family:\"DM Sans\",system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:39px;padding:0 13px;border:1px solid #e6e9f1;border-radius:10px;font-size:.85rem;font-weight:630;background:#fff;color:#141622;cursor:pointer}.ds-secondary:hover{background:#f0f2f7;color:#141622}.ds-secondary:focus-visible{outline:2px solid #2448df;outline-offset:3px}.ds-secondary:active{background:#f0f2f7}.ds-secondary:disabled{opacity:.48;cursor:default}"
     },
     {
       "name": "Search field",
@@ -431,7 +431,7 @@
       "refersTo": "search-field",
       "description": "Find references, passages or groups.",
       "html": "<label class=\"ds-search\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"10.5\" cy=\"10.5\" r=\"5.5\"/><path d=\"m15 15 4 4\"/></svg><input aria-label=\"Search your library\" placeholder=\"Search your library\"></label>",
-      "css": ".ds-search{font-family:\"DM Sans\",system-ui,sans-serif;display:flex;align-items:center;gap:8px;height:39px;padding:0 9px 0 11px;border:1px solid transparent;border-radius:10px;background:#f0f2f7;color:#555d70}.ds-search input{border:0;background:transparent;outline:0;min-width:0;width:100%;font:inherit;font-size:.87rem;color:#141622}.ds-search input::placeholder{color:#555d70}.ds-search:hover{border-color:#e6e9f1}.ds-search:focus-within{background:#fff;border-color:#9babff}"
+      "css": ".ds-search{font-family:\"DM Sans\",system-ui,sans-serif;display:flex;align-items:center;gap:8px;height:39px;padding:0 9px 0 11px;border:1px solid #e6e9f1;border-radius:9px;background:#fff;color:#555d70}.ds-search input{border:0;background:transparent;outline:0;min-width:0;width:100%;font:inherit;font-size:.87rem;color:#141622}.ds-search input::placeholder{color:#555d70}.ds-search:hover{border-color:#e6e9f1}.ds-search:focus-within{background:#fff;border-color:#9babff}"
     },
     {
       "name": "Selected navigation",
@@ -439,7 +439,7 @@
       "refersTo": "nav-link-active",
       "description": "Primary sidebar navigation state.",
       "html": "<button class=\"ds-nav\" aria-pressed=\"true\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"12\" r=\"2.5\"/><circle cx=\"18\" cy=\"6\" r=\"2.5\"/><circle cx=\"18\" cy=\"18\" r=\"2.5\"/><path d=\"m8.3 10.9 7.4-3.8m-7.4 6 7.4 3.8\"/></svg>Research map</button>",
-      "css": ".ds-nav{font-family:\"DM Sans\",system-ui,sans-serif;display:flex;align-items:center;gap:10px;width:100%;min-height:41px;padding:7px 10px;border:0;border-radius:10px;background:#dde6ff;color:#1d38b4;font-size:.87rem;font-weight:700;text-align:left;cursor:pointer}.ds-nav:hover{background:#e6eaf5}.ds-nav:focus-visible{outline:2px solid #2448df;outline-offset:3px}.ds-nav:active{background:#eaf0ff}"
+      "css": ".ds-nav{font-family:\"DM Sans\",system-ui,sans-serif;display:flex;align-items:center;gap:10px;width:100%;min-height:37px;padding:7px 10px;border:0;border-radius:8px;background:#eaf0ff;color:#1d38b4;font-size:.87rem;font-weight:650;text-align:left;cursor:pointer}.ds-nav:hover{background:#e6eaf5}.ds-nav:focus-visible{outline:2px solid #2448df;outline-offset:3px}.ds-nav:active{background:#eaf0ff}"
     },
     {
       "name": "Selected paper row",
@@ -447,7 +447,7 @@
       "refersTo": "reference-row-selected",
       "description": "Title and publication metadata lead a selected reference.",
       "html": "<button class=\"ds-paper\"><span class=\"ds-file\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6\"/></svg></span><span class=\"ds-paper-text\"><strong>Camera calibration under changing viewpoints</strong><small>Martin et al. · Optical Systems Research · 2026</small></span><span class=\"ds-format\">PDF</span></button>",
-      "css": ".ds-paper{font-family:\"DM Sans\",system-ui,sans-serif;display:grid;grid-template-columns:39px minmax(0,1fr) auto;align-items:center;width:100%;min-height:58px;padding:6px 10px;background:#eaf0ff;border:1px solid #dce5ff;border-radius:9px;color:#141622;text-align:left;cursor:pointer}.ds-file{display:grid;place-items:center;width:29px;height:34px;background:#f9fbff;border-radius:8px;color:#1d38b4}.ds-paper-text{min-width:0;padding-right:8px}.ds-paper-text strong,.ds-paper-text small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ds-paper-text strong{font-size:.9rem;font-weight:670;line-height:1.37}.ds-paper-text small{font-size:.76rem;color:#555d70}.ds-format{padding:3px 5px;border-radius:5px;background:#f0f2f7;color:#555d70;font-size:.66rem;font-weight:700}.ds-paper:hover{background:#f7f8fb}.ds-paper:focus-visible{outline:2px solid #2448df;outline-offset:3px}.ds-paper:active{background:#dde6ff}"
+      "css": ".ds-paper{font-family:\"DM Sans\",system-ui,sans-serif;display:grid;grid-template-columns:39px minmax(0,1fr) auto;align-items:center;width:100%;min-height:58px;padding:6px 10px;background:#eaf0ff;border:1px solid #dce5ff;border-radius:9px;color:#141622;text-align:left;cursor:pointer}.ds-file{display:grid;place-items:center;width:29px;height:34px;border-radius:8px;color:#1d38b4}.ds-paper-text{min-width:0;padding-right:8px}.ds-paper-text strong,.ds-paper-text small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ds-paper-text strong{font-size:.9rem;font-weight:610;line-height:1.4}.ds-paper-text small{font-size:.76rem;color:#555d70}.ds-format{padding:3px 5px;color:#555d70;font-size:.72rem;font-weight:550}.ds-paper:hover{background:#f7f8fb}.ds-paper:focus-visible{outline:2px solid #2448df;outline-offset:3px}.ds-paper:active{background:#dde6ff}"
     },
     {
       "name": "Continue reading",
@@ -463,7 +463,7 @@
       "refersTo": "reader-tab",
       "description": "Compact active document tab.",
       "html": "<button class=\"ds-tab\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6\"/></svg>calibration.pdf</button>",
-      "css": ".ds-tab{font-family:\"DM Sans\",system-ui,sans-serif;display:inline-flex;align-items:center;gap:6px;max-width:226px;padding:5px 4px 5px 8px;border:1px solid #dce5ff;border-radius:9px;background:#fff;color:#1d38b4;font-size:.79rem;font-weight:600;cursor:pointer}.ds-tab:hover,.ds-tab:active{background:#eaf0ff}.ds-tab:focus-visible{outline:2px solid #2448df;outline-offset:3px}"
+      "css": ".ds-tab{font-family:\"DM Sans\",system-ui,sans-serif;display:inline-flex;align-items:center;gap:6px;max-width:226px;padding:5px 4px 5px 8px;border:1px solid transparent;border-radius:9px;background:#eaf0ff;color:#1d38b4;font-size:.79rem;font-weight:600;cursor:pointer}.ds-tab:hover,.ds-tab:active{background:#eaf0ff}.ds-tab:focus-visible{outline:2px solid #2448df;outline-offset:3px}"
     },
     {
       "name": "Agent access switch",

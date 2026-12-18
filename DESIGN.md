@@ -31,7 +31,7 @@ typography:
     letterSpacing: -0.03em
   map-heading:
     fontFamily: DM Sans, system-ui, sans-serif
-    fontSize: 1.65rem
+    fontSize: 1.5rem
     letterSpacing: -0.035em
   continue-title:
     fontFamily: DM Serif Text, Georgia, serif
@@ -42,13 +42,13 @@ typography:
   reference-title:
     fontFamily: DM Sans, system-ui, sans-serif
     fontSize: 0.9rem
-    fontWeight: 670
-    lineHeight: 1.37
+    fontWeight: 610
+    lineHeight: 1.4
   inspector-title:
     fontFamily: DM Sans, system-ui, sans-serif
-    fontSize: 1.54rem
-    lineHeight: 1.08
-    letterSpacing: -0.038em
+    fontSize: 1.35rem
+    lineHeight: 1.18
+    letterSpacing: -0.025em
   body:
     fontFamily: DM Sans, system-ui, sans-serif
     fontSize: 0.87rem
@@ -56,11 +56,11 @@ typography:
   navigation:
     fontFamily: DM Sans, system-ui, sans-serif
     fontSize: 0.87rem
-    fontWeight: 590
+    fontWeight: 550
   button:
     fontFamily: DM Sans, system-ui, sans-serif
     fontSize: 0.85rem
-    fontWeight: 680
+    fontWeight: 630
   metadata:
     fontFamily: DM Sans, system-ui, sans-serif
     fontSize: 0.76rem
@@ -102,26 +102,26 @@ components:
   button-primary-hover:
     backgroundColor: '{colors.accent-strong}'
   button-secondary:
-    backgroundColor: '{colors.inset}'
+    backgroundColor: '{colors.surface}'
     textColor: '{colors.ink}'
     typography: '{typography.button}'
     rounded: '{rounded.control}'
     height: 39px
     padding: 0 13px
   button-secondary-hover:
-    backgroundColor: '{colors.tint}'
-    textColor: '{colors.accent-strong}'
+    backgroundColor: '{colors.inset}'
+    textColor: '{colors.ink}'
   nav-link:
     textColor: '{colors.muted}'
     typography: '{typography.navigation}'
-    rounded: '{rounded.control}'
-    height: 41px
+    rounded: '{rounded.small}'
+    height: 37px
     padding: 7px 10px
   nav-link-active:
-    backgroundColor: '{colors.selected}'
+    backgroundColor: '{colors.tint}'
     textColor: '{colors.accent-strong}'
   search-field:
-    backgroundColor: '{colors.inset}'
+    backgroundColor: '{colors.surface}'
     textColor: '{colors.ink}'
     rounded: '{rounded.control}'
     height: 39px
@@ -141,7 +141,7 @@ components:
     rounded: '{rounded.continue}'
     padding: 17px 19px
   reader-tab:
-    backgroundColor: '{colors.surface}'
+    backgroundColor: '{colors.tint}'
     textColor: '{colors.accent-strong}'
     typography: '{typography.reader-tab}'
     rounded: '{rounded.row}'
@@ -242,7 +242,7 @@ Keep titles and metadata distinct. The Library page heading is visually hidden u
 ## Layout
 
 - Wide library: 215px sidebar, fluid library column, 322px inspector. At 1150px, sidebars narrow to 190px and 285px. Workspace content max-width is 1220px with 22px 30px 24px padding.
-- Primary navigation stays fixed. Folders and saved searches scroll independently with 12px folder indentation. Settings stays at the bottom. The sticky 66px top bar contains search, Import and Add. Library and inspector scroll independently; their scrollbars appear during scrolling.
+- Primary navigation stays fixed. Folders and saved searches scroll independently with 12px folder indentation. Settings stays at the bottom. The sticky 64px library top bar contains search, Import and Add. PDF search uses a wider dedicated search field; other research views begin with their own content. Library and inspector scroll independently; their scrollbars appear during scrolling.
 - At 940px the desktop navigation becomes a compact view and folder selector, and the inspector becomes a closable drawer. At 680px the layout uses one column. At 520px research map controls tighten.
 - Reader: PDF central, sticky toolbar, horizontally scrolling tabs, grouped page and zoom controls, optional annotation panel. The page stage uses `--reading-stage`.
 - Research map: 360px–790px viewport (64dvh preferred); full-width graph with an optional selection card and on-demand group or paper browser. Large maps use one bounded canvas and paginated lists.
@@ -267,15 +267,15 @@ Use 7px for labels and segmented buttons, 8–10px for controls, rows and tabs, 
 
 ## Components
 
-- **Buttons:** 39px minimum height, 13px horizontal padding, 10px corners. Primary uses `--accent` and white, hover `--accent-hover`. Secondary uses `--inset`, hover tint and accent text. Compact buttons use 31px minimum height, 8px corners. Icon buttons are 33px squares with 9px corners and muted foreground. Disabled buttons have 48% opacity.
-- **Search:** 39px high, 10px radius, inset surface, leading search icon and muted placeholder. Focus reveals the surface and `--focus` border.
-- **Navigation:** 41px minimum height, 7px 10px padding, 10px corners. Selected destinations use `--selected`, `--accent-strong`, and 700 weight. Folder links use a 36px minimum height, chevrons, and focus path disclosure.
-- **Library rows and inspector:** 58px minimum height, 6px 10px padding, icon, title, author/publication metadata, year and file indicator. Selected row uses tint, accent line and 9px corners. Use thin section rules in the inspector.
+- **Buttons:** 39px minimum height, 13px horizontal padding, 10px corners. Primary uses `--accent` and white, hover `--accent-hover`. Secondary actions use a transparent surface with a subtle `--line` border and neutral hover. Compact secondary actions in the workspace and reference details use a text-first treatment with a visible hover surface. Compact buttons use 31px minimum height, 8px corners. Icon buttons are 33px squares with 9px corners and muted foreground. Disabled buttons have 48% opacity.
+- **Search:** 39px high, 9px radius, working surface, subtle line border, leading search icon and muted placeholder. Focus uses the `--focus` border.
+- **Navigation:** 37px minimum height, 7px 10px padding, 8px corners. The canvas-toned sidebar groups Library, PDF search and inbox above research tools. Selected destinations use `--tint`, `--accent-strong`, and 650 weight. Folder links use a 34px minimum height, chevrons, and focus path disclosure.
+- **Library rows and inspector:** 58px minimum height, 6px 10px padding, icon, title, author/publication metadata, year and file indicator. Selected row uses tint, accent line and 9px corners. Use unboxed file icons and file status text. The inspector aligns the title with star and close controls, gives Read paper the primary position, and uses quiet edit and related actions. Separate its sections with space and thin rules.
 - **Continue reading:** shallow card, theme sunburst, editorial title, tilted preview of last PDF page (page 1 by default). Preview and Resume reading both open the paper. Keep space for references.
-- **Reader:** active 9px tabs use surface and accent line, with separate close buttons. 32px page and zoom controls use tabular numbers. Notes and highlights sit in the optional annotation panel. Annotation entries use warm color, 9px radius and 9px padding. Citation actions expose provenance and exact PDF page links.
+- **Reader:** active 9px tabs use tint, with separate close buttons. 32px page and zoom controls use tabular numbers. Notes and highlights sit in the optional annotation panel. Annotation entries use warm color, 9px radius and 9px padding. Citation actions expose provenance and exact PDF page links.
 - **Dialogs and settings:** 21px corners, 22px content padding, surface and thin border. Keep import decisions and primary confirmation in view; scroll long content inside. Agent permissions use labeled 42×24px switches (18px thumb), neutral when off and accent when on; include disabled and forced-color states. Show shared collections and client configuration together.
 - **Feedback:** danger and positive palettes pair readable status text with recovery actions. Sync and citation status carry provenance.
-- **Research map and statistics:** show all in-scope groups initially. Node size represents paper count; connections represent shared example papers. Selection emphasizes neighbors and reveals a compact card with View papers and expandable connections. Papers mode shows directed local DOI matches from indexed PDFs and links to the source page. Dense maps use a viewport-sized canvas, cached overview, search and paginated lists. Stats use cobalt bars, tabular counts, clickable groups and consistent folder scope.
+- **Research map and statistics:** show all in-scope groups initially. Node size represents paper count; connections represent shared example papers. Selection emphasizes neighbors and reveals a compact card with View papers and expandable connections. Papers mode shows directed local DOI matches and OpenAlex citations with source provenance and local source page links. Dense maps use a viewport-sized canvas, cached overview, search and paginated lists. Stats use cobalt bars, tabular counts, clickable groups and consistent folder scope.
 
 ## Do's and Don'ts
 
