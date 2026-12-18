@@ -22,6 +22,18 @@ Install the native x64 builds of Rust 1.96.0 and Node.js 22.23.2. Follow [Tauriâ
 
 Run `npm run verify:candidate` to test the frontend, Rust library, and Tauri app in release mode. For the reader keyboard checks, install Python Playwright and its Chromium browser, build the frontend, then run `python3 tooling/check-keyboard-navigation.py dist`. Use [synthetic benchmark fixtures](../benchmark/make_desktop_fixture.py) for import and reader workflows.
 
+### Design review
+
+Use [the Prometheia design system](../DESIGN.md) and its Impeccable live-panel data in `.impeccable/design.json` before editing the interface. The shared Codex hook manifest runs Impeccable after UI edits and at the end of a task when the project-local skill is installed. To enable it in a trusted checkout:
+
+```sh
+npx impeccable install --providers=codex --project --yes
+.agents/skills/impeccable/scripts/impeccable hooks on
+.agents/skills/impeccable/scripts/impeccable hooks status
+```
+
+Reload the coding agent's project settings and accept its hook trust prompt if shown. The local skill installation, consent and review cache are ignored by Git.
+
 ## Package desktop builds
 
 | Host | Build | Output under `src-tauri/target/release/bundle/` |

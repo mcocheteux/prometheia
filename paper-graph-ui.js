@@ -1,5 +1,6 @@
 import { icon } from './icons.js';
 import { button, escape, quiet, value } from './reading-ui.js';
+import { canvasMapThreshold } from './dense-map.js';
 
 const groupNames = { author: 'Author names', tag: 'Tags', topic: 'Topics' };
 
@@ -81,46 +82,112 @@ function paperMap(seed, neighbors, edges) {
   });
 }
 
-export function networkMap({ seed, neighbors, connected, label, detailsLabel, initialDetails, seedGlyph,
-  active = 0, links = [], clustered = false, dense = false, companion = '' }) {
-  const nodes = [{ paper: seed, x: 50, y: 47 }, ...neighbors.map((paper, index) => {
-    if (dense) {
-      const angle = paper.landmark ? (index - .75) * Math.PI / 2 : index * Math.PI * (3 - Math.sqrt(5));
-      const radius = paper.landmark ? .61 : .12 + .78 * Math.sqrt((index + 1) / neighbors.length);
-      return { paper, x: 50 + 45 * radius * Math.cos(angle), y: 47 + 43 * radius * Math.sin(angle) };
+// Lay out the connected components in proportion to their node counts, then spread
+// their members around each component's centre. Isolated groups remain visible.
+export function groupMapPositions(count, links) {
+  if (!count) return [];
+  const adjacency = Array.from({ length: count }, () => []);
+  for (const [from, to] of links) {
+    adjacency[from].push(to);
+    adjacency[to].push(from);
+  }
+  const seen = new Set();
+  const components = [];
+  for (let i = 0; i < count; i++) {
+    if (seen.has(i)) continue;
+    const component = [i];
+    seen.add(i);
+    for (const node of component) {
+      for (const neighbor of adjacency[node]) {
+        if (seen.has(neighbor)) continue;
+        seen.add(neighbor);
+        component.push(neighbor);
+      }
     }
-    const angle = clustered && neighbors.length <= 2
-      ? -2.44 + 2.25 * index
-      : -Math.PI / 2 + 2 * Math.PI * index / neighbors.length;
+    components.push(component);
+  }
+  components.sort((a, b) => b.length - a.length || a[0] - b[0]);
+  const positions = Array(count);
+  const place = (clusters, x, y, width, height, total) => {
+    if (clusters.length === 1) {
+      const component = clusters[0];
+      component.forEach((index, rank) => {
+        const angle = -Math.PI / 2 + rank * Math.PI * (3 - Math.sqrt(5));
+        const radius = component.length === 1 ? 0 : Math.sqrt((rank + .5) / component.length);
+        positions[index] = {
+          x: x + width / 2 + .43 * width * radius * Math.cos(angle),
+          y: y + height / 2 + .43 * height * radius * Math.sin(angle),
+        };
+      });
+      return;
+    }
+    let split = 1;
+    let size = clusters[0].length;
+    while (split < clusters.length - 1 && size + clusters[split].length / 2 < total / 2) {
+      size += clusters[split++].length;
+    }
+    const ratio = size / total;
+    if (width >= height) {
+      place(clusters.slice(0, split), x, y, width * ratio, height, size);
+      place(clusters.slice(split), x + width * ratio, y, width * (1 - ratio), height, total - size);
+    } else {
+      place(clusters.slice(0, split), x, y, width, height * ratio, size);
+      place(clusters.slice(split), x, y + height * ratio, width, height * (1 - ratio), total - size);
+    }
+  };
+  place(components, 9, 10, 82, 77, count);
+  if (count > canvasMapThreshold) {
+    // Map the rectangular packing into an oval, preserving local neighborhoods.
+    for (const point of positions) {
+      const x = (point.x - 50) / 41;
+      const y = (point.y - 48.5) / 38.5;
+      point.x = 50 + 41 * x * Math.sqrt(1 - y * y / 2);
+      point.y = 48.5 + 38.5 * y * Math.sqrt(1 - x * x / 2);
+    }
+  }
+  return positions;
+}
+
+export function networkMap({ seed, neighbors, connected, label, detailsLabel, initialDetails, seedGlyph,
+  active = 0, links = [], dense = false, companion = '', canvas = false }) {
+  const groupMap = !seed;
+  const positions = groupMap && !canvas ? groupMapPositions(neighbors.length, links) : [];
+  const memberNodes = (canvas ? [] : neighbors).map((paper, index) => {
+    if (groupMap) return { paper, ...positions[index] };
+    const angle = -Math.PI / 2 + 2 * Math.PI * index / neighbors.length;
     const radius = 0.88 + 0.12 * Math.cos(index * 2.4);
     return { paper, x: 50 + 34 * radius * Math.cos(angle), y: 47 + 32 * radius * Math.sin(angle) };
-  })];
-  const lines = nodes.slice(1).map(({ paper, x, y }, index) => !dense && connected(paper)
+  });
+  const nodes = groupMap ? memberNodes : [{ paper: seed, x: 50, y: 47, anchor: true }, ...memberNodes];
+  const lines = groupMap ? '' : memberNodes.map(({ paper, x, y }, index) => connected(paper)
     ? `<line class="${active === index + 1 ? 'map-edge-active' : ''}" data-map-edge="${index + 1}" x1="50%" y1="47%" x2="${x}%" y2="${y}%"/>` : '').join('');
-  const crossLinks = links.map(([from, to]) => `<line class="map-cross-link${active === from || active === to ? ' map-edge-active' : ''}" data-map-from="${from}" data-map-to="${to}"
-    x1="${nodes[from].x}%" y1="${nodes[from].y}%" x2="${nodes[to].x}%" y2="${nodes[to].y}%"/>`).join('');
+  const activeNeighbors = new Set((canvas ? [] : links).flatMap(([from, to]) => active === from ? [to] : active === to ? [from] : []));
+  const crossLinks = (canvas ? [] : links).map(([from, to, weight]) => `<line class="map-cross-link${active === from || active === to ? ' map-edge-active' : ''}" data-map-from="${from}" data-map-to="${to}"
+    style="--map-edge-weight:${weight || 1}" x1="${nodes[from].x}%" y1="${nodes[from].y}%" x2="${nodes[to].x}%" y2="${nodes[to].y}%"/>`).join('');
   return `<div class="paper-map">
-    <div class="paper-map-viewport${dense ? ' map-dense' : ''}${active > 0 ? ' map-has-selection' : ''}" tabindex="0" role="region" aria-label="${escape(label)}"
+    <div class="paper-map-viewport${dense ? ' map-dense' : ''}${groupMap ? ' map-groups' : ''}${canvas ? ' map-canvas-viewport' : ''}${active >= (groupMap ? 0 : 1) ? ' map-has-selection' : ''}" tabindex="0" role="region" aria-label="${escape(label)}"
       aria-keyshortcuts="+ - 0">
       <div class="paper-map-plane">
-        <svg class="paper-map-edges" aria-hidden="true">${crossLinks}${lines}</svg>
-        ${nodes.map(({ paper, x, y }, index) => `<button type="button" class="paper-map-node${paper.landmark ? ' map-landmark' : ''}"
-          data-map-node="${index}" style="left:${x}%;top:${y}%"
+        ${canvas ? '<canvas class="map-canvas" aria-hidden="true"></canvas>' :
+        `<svg class="paper-map-edges" aria-hidden="true">${crossLinks}${lines}</svg>
+        ${nodes.map(({ paper, x, y, anchor }, index) => `<button type="button" class="paper-map-node${paper.landmark ? ' map-landmark' : ''}${activeNeighbors.has(index) ? ' map-neighbor' : ''}"
+          data-map-node="${index}"${anchor ? ' data-map-anchor' : ''} style="left:${x}%;top:${y}%"
           aria-pressed="${index === active}" aria-label="${escape(paper.title)}" title="${escape(paper.title)}">
-          <span class="paper-map-marker" ${paper.markerSize ? `style="--marker-size:${paper.markerSize}px"` : ''}>${index ? '' : icon(seedGlyph, 16)}</span>
+          <span class="paper-map-marker" ${paper.markerSize ? `style="--marker-size:${paper.markerSize}px"` : ''}>${anchor ? icon(seedGlyph, 16) : ''}</span>
           <span class="paper-map-label" aria-hidden="true">${escape(paper.title)}</span>
-        </button>`).join('')}
+        </button>`).join('')}`}
       </div>
     </div>
     <div class="paper-map-zoom" role="group" aria-label="Map zoom">
       <button type="button" class="icon-button" data-map-zoom="out" aria-label="Zoom out map"
         title="Zoom out" disabled>${icon('minus', 16)}</button>
-      <button type="button" class="secondary small-button" data-map-zoom="fit" aria-label="Fit map">Fit</button>
+      ${groupMap ? '<output class="map-zoom-level" aria-label="Zoom level">100%</output>' : ''}
       <button type="button" class="icon-button" data-map-zoom="in" aria-label="Zoom in map"
         title="Zoom in">${icon('plus', 16)}</button>
+      <button type="button" class="secondary small-button" data-map-zoom="fit" aria-label="Fit map">Fit</button>
     </div>
   </div>
-  ${companion ? '<div class="paper-map-side">' : ''}
+  ${companion ? `<div class="paper-map-side${canvas ? ' dense-map-side' : ''}">` : ''}
   <section class="paper-map-details" aria-label="${escape(detailsLabel)}" aria-live="polite">
     ${initialDetails}
   </section>
@@ -143,6 +210,8 @@ function movePaperNodes(plane) {
     from.overlaps.push(to);
     to.overlaps.push(from);
   }
+  const grouped = plane.parentElement.classList.contains('map-groups');
+  const movable = nodes.filter(node => !node.element.hasAttribute('data-map-anchor'));
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let frames = 0;
   let frame;
@@ -163,16 +232,18 @@ function movePaperNodes(plane) {
     frame = undefined;
     if (!plane.isConnected || reducedMotion.matches || nodes.length > 64) return;
     const aspect = plane.clientHeight / Math.max(1, plane.clientWidth);
-    for (const node of nodes.slice(1)) {
+    for (const node of movable) {
       if (node === pinned) continue;
-      node.vx += (node.anchorX - node.x) * .029;
-      node.vy += (node.anchorY - node.y) * .029;
+      const anchorStrength = grouped ? .07 : .029;
+      node.vx += (node.anchorX - node.x) * anchorStrength;
+      node.vy += (node.anchorY - node.y) * anchorStrength;
       for (const peer of node.overlaps) {
         const dx = peer.x - node.x;
         const dy = peer.y - node.y;
         const distance = Math.hypot(dx, dy * aspect);
-        if (distance > 18) {
-          const pull = .009 * (distance - 18) / distance;
+        const desired = grouped ? 26 : 18;
+        if (distance > desired) {
+          const pull = (grouped ? .003 : .009) * (distance - desired) / distance;
           node.vx += dx * pull;
           node.vy += dy * pull;
         }
@@ -182,14 +253,15 @@ function movePaperNodes(plane) {
         const dx = node.x - neighbor.x;
         const dy = node.y - neighbor.y;
         const distance = Math.hypot(dx, dy * aspect);
-        if (distance > 0 && distance < 10) {
-          const push = (10 - distance) * .045 / distance;
+        const spacing = grouped ? 11 : 10;
+        if (distance > 0 && distance < spacing) {
+          const push = (spacing - distance) * .045 / distance;
           node.vx += dx * push;
           node.vy += dy * push;
         }
       }
     }
-    for (const node of nodes.slice(1)) {
+    for (const node of movable) {
       if (node === pinned) continue;
       node.vx *= .8;
       node.vy *= .8;
@@ -207,9 +279,9 @@ function movePaperNodes(plane) {
   }
 
   if (!reducedMotion.matches && nodes.length <= 64) {
-    for (const node of nodes.slice(1)) {
-      node.x = node.anchorX * .84 + nodes[0].x * .16;
-      node.y = node.anchorY * .84 + nodes[0].y * .16;
+    for (const node of movable) {
+      node.x = node.anchorX * .94 + 50 * .06;
+      node.y = node.anchorY * .94 + 47 * .06;
       draw(node);
     }
     wake();
@@ -257,20 +329,55 @@ export function mountNetworkMap(form, renderDetails, { revealDetails = true, whe
   let ignorePointerClick = false;
   const layout = movePaperNodes(plane);
 
-  const select = node => {
+  const groupMap = viewport.classList.contains('map-groups');
+  const select = (node, center = false) => {
+    if (!node) return;
+    if (center) {
+      const bounds = node.getBoundingClientRect();
+      const area = viewport.getBoundingClientRect();
+      viewport.scrollTo(viewport.scrollLeft + bounds.left + bounds.width / 2 - area.left - area.width / 2,
+        viewport.scrollTop + bounds.top + bounds.height / 2 - area.top - area.height / 2);
+    }
     const index = Number(node.dataset.mapNode);
     if (node.getAttribute('aria-pressed') === 'true') return;
     plane.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
     for (const edge of plane.querySelectorAll('.map-edge-active')) edge.classList.remove('map-edge-active');
     node.setAttribute('aria-pressed', 'true');
-    viewport.classList.toggle('map-has-selection', index > 0);
+    viewport.classList.toggle('map-has-selection', groupMap || index > 0);
     plane.querySelector(`[data-map-edge="${index}"]`)?.classList.add('map-edge-active');
     for (const edge of plane.querySelectorAll(`[data-map-from="${index}"], [data-map-to="${index}"]`)) {
       edge.classList.add('map-edge-active');
     }
     details.innerHTML = renderDetails(index);
+    for (const trigger of form.querySelectorAll('[data-map-select]')) {
+      const selected = Number(trigger.dataset.mapSelect) === index;
+      trigger.setAttribute('aria-pressed', selected);
+      if (!selected || !trigger.matches('.map-group-select')) continue;
+      const list = trigger.closest('ul');
+      const bounds = trigger.getBoundingClientRect();
+      const area = list.getBoundingClientRect();
+      if (bounds.top < area.top || bounds.bottom > area.bottom) {
+        list.scrollTop += bounds.top - area.top;
+      }
+    }
+    for (const peer of plane.querySelectorAll('.map-neighbor')) peer.classList.remove('map-neighbor');
+    for (const edge of plane.querySelectorAll('.map-cross-link.map-edge-active')) {
+      for (const peer of [edge.dataset.mapFrom, edge.dataset.mapTo]) {
+        if (Number(peer) !== index) plane.querySelector(`[data-map-node="${peer}"]`)?.classList.add('map-neighbor');
+      }
+    }
     if (revealDetails) details.scrollIntoView({ block: 'nearest' });
   };
+
+  function clearSelection() {
+    if (!groupMap || !viewport.classList.contains('map-has-selection')) return;
+    plane.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+    viewport.classList.remove('map-has-selection');
+    for (const edge of plane.querySelectorAll('.map-edge-active')) edge.classList.remove('map-edge-active');
+    for (const peer of plane.querySelectorAll('.map-neighbor')) peer.classList.remove('map-neighbor');
+    for (const trigger of form.querySelectorAll('[data-map-select]')) trigger.setAttribute('aria-pressed', 'false');
+    details.innerHTML = renderDetails(-1);
+  }
 
   function setZoom(next, anchorX = viewport.clientWidth / 2, anchorY = viewport.clientHeight / 2) {
     const clamped = Math.max(1, Math.min(maxScale, next));
@@ -287,6 +394,8 @@ export function mountNetworkMap(form, renderDetails, { revealDetails = true, whe
     const fit = controls.querySelector('[data-map-zoom="fit"]');
     if ((scale === 1 && document.activeElement === out) ||
         (scale === maxScale && document.activeElement === plus)) fit.focus();
+    const level = controls.querySelector('.map-zoom-level');
+    if (level) level.textContent = `${Math.round(scale * 100)}%`;
     out.disabled = scale === 1;
     plus.disabled = scale === maxScale;
     if (camera) {
@@ -318,7 +427,17 @@ export function mountNetworkMap(form, renderDetails, { revealDetails = true, whe
 
   viewport.addEventListener('click', event => {
     const node = event.target.closest('[data-map-node]');
-    if (node && !(ignorePointerClick && event.detail)) select(node);
+    if (ignorePointerClick && event.detail) return;
+    if (node) select(node);
+    else clearSelection();
+  });
+  const side = form.querySelector('.paper-map-side');
+  side?.addEventListener('click', event => {
+    const trigger = event.target.closest('[data-map-select]');
+    if (!trigger || !form.contains(trigger)) return;
+    const node = plane.querySelector(`[data-map-node="${trigger.dataset.mapSelect}"]`);
+    select(node, true);
+    if (trigger.closest('.paper-map-details')) node?.focus({ preventScroll: true });
   });
   controls.addEventListener('click', event => {
     const control = event.target.closest('[data-map-zoom]');
@@ -326,10 +445,22 @@ export function mountNetworkMap(form, renderDetails, { revealDetails = true, whe
   });
   viewport.addEventListener('keydown', event => {
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    if (event.key === 'Escape' && groupMap && viewport.classList.contains('map-has-selection')) {
+      event.preventDefault();
+      event.stopPropagation();
+      clearSelection();
+      return;
+    }
     const action = { '+': 'in', '=': 'in', '-': 'out', '0': 'fit' }[event.key];
     if (action) {
       event.preventDefault();
       zoom(action);
+    } else if (event.target === viewport && scale > 1) {
+      const pan = { ArrowLeft: [-70, 0], ArrowRight: [70, 0], ArrowUp: [0, -70], ArrowDown: [0, 70] }[event.key];
+      if (pan) {
+        event.preventDefault();
+        viewport.scrollBy(...pan);
+      }
     }
   });
   viewport.addEventListener('wheel', event => {
@@ -349,7 +480,7 @@ export function mountNetworkMap(form, renderDetails, { revealDetails = true, whe
     ignorePointerClick = false;
     const node = event.target.closest('[data-map-node]');
     const index = Number(node?.dataset.mapNode);
-    if (!index && (node || scale === 1 || event.pointerType !== 'mouse')) return;
+    if (node?.hasAttribute('data-map-anchor') || (!node && (scale === 1 || event.pointerType !== 'mouse'))) return;
     const bounds = node?.getBoundingClientRect();
     drag = {
       id: event.pointerId, node, index, active: false, x: event.clientX, y: event.clientY,

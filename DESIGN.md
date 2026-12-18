@@ -1,11 +1,295 @@
-# Prometheia
+---
+name: Prometheia
+description: Content-first, local-first research workspace
+colors:
+  accent: '#2448df'
+  accent-strong: '#1d38b4'
+  tint: '#eaf0ff'
+  selected: '#dde6ff'
+  focus-ring: '#2448df'
+  ink: '#141622'
+  muted: '#555d70'
+  surface: '#fff'
+  canvas: '#f7f8fb'
+  inset: '#f0f2f7'
+  sidebar: '#f0f2f8'
+  line: '#e6e9f1'
+  control-line: '#b6c4df'
+  warm-bg: '#fff3da'
+  warm-ink: '#655234'
+  danger-bg: '#fae7e4'
+  danger-ink: '#983333'
+  positive-bg: '#e1f4eb'
+  positive-ink: '#195e4f'
+  graph-line: '#7e8faf'
+typography:
+  page-heading:
+    fontFamily: DM Sans, system-ui, sans-serif
+    fontSize: 1.5rem
+    fontWeight: 700
+    lineHeight: 1.2
+    letterSpacing: -0.03em
+  map-heading:
+    fontFamily: DM Sans, system-ui, sans-serif
+    fontSize: 1.65rem
+    letterSpacing: -0.035em
+  continue-title:
+    fontFamily: DM Serif Text, Georgia, serif
+    fontSize: clamp(1.3rem, 2.45vw, 2.05rem)
+    fontWeight: 400
+    lineHeight: 1.04
+    letterSpacing: -0.025em
+  reference-title:
+    fontFamily: DM Sans, system-ui, sans-serif
+    fontSize: 0.9rem
+    fontWeight: 670
+    lineHeight: 1.37
+  inspector-title:
+    fontFamily: DM Sans, system-ui, sans-serif
+    fontSize: 1.54rem
+    lineHeight: 1.08
+    letterSpacing: -0.038em
+  body:
+    fontFamily: DM Sans, system-ui, sans-serif
+    fontSize: 0.87rem
+    lineHeight: 1.48
+  navigation:
+    fontFamily: DM Sans, system-ui, sans-serif
+    fontSize: 0.87rem
+    fontWeight: 590
+  button:
+    fontFamily: DM Sans, system-ui, sans-serif
+    fontSize: 0.85rem
+    fontWeight: 680
+  metadata:
+    fontFamily: DM Sans, system-ui, sans-serif
+    fontSize: 0.76rem
+    fontFeature: tnum
+  reader-tab:
+    fontFamily: DM Sans, system-ui, sans-serif
+    fontSize: 0.79rem
+    fontWeight: 600
+  technical:
+    fontFamily: ui-monospace, monospace
+    fontSize: 0.78rem
+    lineHeight: 1.45
+rounded:
+  tag: 7px
+  small: 8px
+  row: 9px
+  control: 10px
+  graph: 12px
+  continue: 17px
+  dialog: 21px
+  pill: 999px
+spacing:
+  px-4: 4px
+  px-7: 7px
+  px-8: 8px
+  px-12: 12px
+  px-16: 16px
+  px-19: 19px
+  px-22: 22px
+  px-30: 30px
+components:
+  button-primary:
+    backgroundColor: '{colors.accent}'
+    textColor: '#ffffff'
+    typography: '{typography.button}'
+    rounded: '{rounded.control}'
+    height: 39px
+    padding: 0 13px
+  button-primary-hover:
+    backgroundColor: '{colors.accent-strong}'
+  button-secondary:
+    backgroundColor: '{colors.inset}'
+    textColor: '{colors.ink}'
+    typography: '{typography.button}'
+    rounded: '{rounded.control}'
+    height: 39px
+    padding: 0 13px
+  button-secondary-hover:
+    backgroundColor: '{colors.tint}'
+    textColor: '{colors.accent-strong}'
+  nav-link:
+    textColor: '{colors.muted}'
+    typography: '{typography.navigation}'
+    rounded: '{rounded.control}'
+    height: 41px
+    padding: 7px 10px
+  nav-link-active:
+    backgroundColor: '{colors.selected}'
+    textColor: '{colors.accent-strong}'
+  search-field:
+    backgroundColor: '{colors.inset}'
+    textColor: '{colors.ink}'
+    rounded: '{rounded.control}'
+    height: 39px
+    padding: 0 9px 0 11px
+  reference-row:
+    textColor: '{colors.ink}'
+    typography: '{typography.reference-title}'
+    height: 58px
+    padding: 6px 10px
+  reference-row-selected:
+    backgroundColor: '{colors.tint}'
+    rounded: '{rounded.row}'
+  continue-reading:
+    backgroundColor: '#f3f6ff'
+    textColor: '{colors.ink}'
+    typography: '{typography.continue-title}'
+    rounded: '{rounded.continue}'
+    padding: 17px 19px
+  reader-tab:
+    backgroundColor: '{colors.surface}'
+    textColor: '{colors.accent-strong}'
+    typography: '{typography.reader-tab}'
+    rounded: '{rounded.row}'
+    padding: 5px 4px 5px 8px
+  annotation-entry:
+    backgroundColor: '{colors.warm-bg}'
+    textColor: '{colors.ink}'
+    rounded: '{rounded.row}'
+    padding: 9px
+  settings-switch:
+    backgroundColor: '{colors.surface}'
+    textColor: '{colors.muted}'
+    rounded: '{rounded.pill}'
+    height: 24px
+    width: 42px
+    padding: 2px
+  settings-switch-on:
+    backgroundColor: '{colors.accent}'
+    textColor: '#ffffff'
+  research-map:
+    backgroundColor: '{colors.canvas}'
+    rounded: '{rounded.graph}'
+  dialog:
+    backgroundColor: '{colors.surface}'
+    textColor: '{colors.ink}'
+    rounded: '{rounded.dialog}'
+    padding: 22px
+---
 
-Prometheia is a light, content-first research workspace. The reference title, document page, or import decision leads each surface. Pale blue-gray sets the navigation apart from the white library, and cobalt identifies the current action and selected item.
+# Design System: Prometheia
 
-DM Sans carries the interface. DM Serif Text appears on the Continue reading title. A thin rule defines the top bar and separates rows. Selection has a faint blue tint. The recent-paper card is shallow so it leaves room for the reference list. The reader reserves the largest area for the page and uses warm highlights to match annotations to passages. The import review puts missing PDFs beside their reasons and keeps its confirmation visible.
+## Overview
 
-The existing torch remains the app mark. It pairs a warm flame with a bookmark-shaped handle.
+**Creative North Star: "A quiet research workspace"**
 
-Open PDFs sit in a narrow tab strip above the reader. Search appears beneath the toolbar when needed, with the active match marked in blue and saved highlights in their original colors. Notes and highlight editing live in the annotation panel, and citation formatting opens from either the reader or the reference inspector.
+Prometheia is a light, content-first research workspace. The reference title, document page, or import decision leads each surface. Pale blue-gray sets navigation apart from the white library, and cobalt identifies the current action and selected item.
 
-Agent access and sync are workspace settings. Their dialogs show the chosen scope or destination next to the confirmation, and the reader and library keep their existing layout.
+The established visual direction takes inspiration from modern Revolut and Apple interfaces: restrained chrome, clear hierarchy, and generous room for the research itself. The angular Prometheus torch mark and deep purple app icon identify the product in launchers; the in-app sidebar starts directly with Library. Dark and sepia adapt the same roles and components.
+
+**Key Characteristics**
+
+- DM Sans throughout the workspace; DM Serif Text on the Continue reading title.
+- Thin dividers, tonal surfaces, compact controls, and one prominent action per task.
+- Document-first reading, quiet metadata, and direct access to sources and annotations.
+- Theme-aware selection and research maps with bounded rendering, meaningful connections, and readable labels.
+
+Use the angular Prometheus torch mark and radiant purple app icon in `src-tauri/icons/` and the connector icon. The interface uses the working theme's accent colors.
+
+## Colors
+
+The core light palette combines white, pale blue-gray and cobalt. Dark mode uses deep slate with brighter accents; sepia uses warm paper and amber-brown. The frontmatter captures the light defaults. Theme overrides live in `style.css`.
+
+| Semantic CSS role | Light | Dark | Sepia |
+|---|---|---|---|
+| `--ink` | `#141622` | `#eef0f7` | `#33261b` |
+| `--muted` | `#555d70` | `#a7afc4` | `#6b5744` |
+| `--surface` | `#fff` | `#191c27` | `#fffaf0` |
+| `--canvas` | `#f7f8fb` | `#141722` | `#f7efdf` |
+| `--inset` | `#f0f2f7` | `#232736` | `#f1e5d1` |
+| `--sidebar` | `#f0f2f8` | `#141722` | `#f4e9d6` |
+| `--line` | `#e6e9f1` | `#303548` | `#e6d6bd` |
+| `--accent` | `#2448df` | `#4262d7` | `#945015` |
+| `--accent-strong` | `#1d38b4` | `#a6b8ff` | `#79400f` |
+| `--tint` | `#eaf0ff` | `#252f50` | `#f5e6ca` |
+| `--selected` | `#dde6ff` | `#2c395f` | `#f3deba` |
+| `--focus-ring` | `#2448df` | `#94aaff` | `#945015` |
+| `--warm-bg` | `#fff3da` | `#3a2e24` | `#f5e4c5` |
+| `--warm-ink` | `#655234` | `#edcba2` | `#6d4c2b` |
+| `--danger-bg` | `#fae7e4` | `#42262d` | `#fae7e4` |
+| `--danger-ink` | `#983333` | `#ffb2b5` | `#983333` |
+| `--positive-bg` | `#e1f4eb` | `#20392f` | `#e1f4eb` |
+| `--positive-ink` | `#195e4f` | `#a1e2c6` | `#195e4f` |
+| `--graph-line` | `#7e8faf` | `#7585ad` | `#947251` |
+
+- `--accent` fills primary actions and graph nodes; `--accent-strong` emphasizes text and selected edges. `--tint`, `--selected`, and `--accent-line` indicate selection.
+- `--surface` is the working surface, `--canvas` and `--sidebar` delineate adjacent regions, `--inset` is for controls, and `--line` divides content. `--ink` and `--muted` maintain text hierarchy.
+- Use `--warm-bg`, `--warm-ink`, `--warm-hover`, and `--warm-fill` for annotations and starred states. PDF highlights retain their annotation colors. Use the paired positive and danger tokens for feedback with a text label.
+- `--continue-start`, `--continue-rays`, `--continue-bg` and `--continue-muted` supply the theme-aware Continue reading sunburst.
+
+## Typography
+
+DM Sans (system-ui, sans-serif fallback) is the interface family, bundled in `extension/fonts/`. DM Serif Text (Georgia, serif fallback) appears on the Continue reading title, bundled in `assets/`. Configuration and capture links use system monospace.
+
+| Role | Size | Weight / detail |
+|---|---:|---|
+| Page heading | 1.5rem | 700, 1.2 line height, -0.03em |
+| Research map heading | 1.65rem | heading weight, -0.035em |
+| Continue reading | clamp(1.3rem, 2.45vw, 2.05rem) | DM Serif Text 400, 1.04 line height, -0.025em |
+| Inspector paper title | 1.54rem | heading weight, 1.08 line height, -0.038em |
+| Reference title | 0.9rem | 670, 1.37 line height |
+| Navigation | 0.87rem | 590 / 700 selected |
+| Button | 0.85rem | 680; small variant 0.77rem |
+| Muted body/help | 0.87rem | 1.48 line height |
+| Metadata and tab labels | 0.76–0.79rem | regular / 600 tab, tabular numbers |
+
+Keep titles and metadata distinct. The Library page heading is visually hidden unless focused so references start higher. Use the existing wrap, truncation and focus disclosure patterns.
+
+## Layout
+
+- Wide library: 215px sidebar, fluid library column, 322px inspector. At 1150px, sidebars narrow to 190px and 285px. Workspace content max-width is 1220px with 22px 30px 24px padding.
+- Primary navigation stays fixed. Folders and saved searches scroll independently with 12px folder indentation. Settings stays at the bottom. The sticky 66px top bar contains search, Import and Add. Library and inspector scroll independently; their scrollbars appear during scrolling.
+- At 940px the desktop navigation becomes a compact view and folder selector, and the inspector becomes a closable drawer. At 680px the layout uses one column. At 520px research map controls tighten.
+- Reader: PDF central, sticky toolbar, horizontally scrolling tabs, grouped page and zoom controls, optional annotation panel. The page stage uses `--reading-stage`.
+- Research map: 360px–790px viewport (64dvh preferred); separate scrolling details and group navigator at 1050px and wider. Large maps use one bounded canvas and paginated lists.
+- Reuse the established 4px, 7px, 8px, 12px, 16px, 22px and 30px spacing values.
+
+## Elevation & Depth
+
+Use tonal separation and 1px dividers for most surfaces. Elevation belongs to overlapping UI and the document preview.
+
+| Surface | Shadow |
+|---|---|
+| Continue reading preview | `9px 12px 24px var(--shadow)` |
+| Modal dialog | `0 25px 65px var(--shadow)` |
+| Compact inspector drawer | `-8px 0 32px var(--shadow)` |
+| Toast | `0 7px 20px #202a4929` |
+
+The backdrop uses `--scrim`. Respect reduced motion. The PDF preview hover moves 4px and rotates 9° to 7° over 190ms with `cubic-bezier(.2,.8,.2,1)`. Graph markers and edges transition over 160ms ease; dense maps redraw on interaction.
+
+## Shapes
+
+Use 7px for labels and segmented buttons, 8–10px for controls, rows and tabs, 12px for graph viewports, 17px for Continue reading, and 21px for dialogs. Switch tracks use 999px corners and an 18px thumb. Keyboard focus uses a 2px `--focus-ring` outline with 3px offset. Use the outline icons in `icons.js` (18px, 1.7 stroke, round caps).
+
+## Components
+
+- **Buttons:** 39px minimum height, 13px horizontal padding, 10px corners. Primary uses `--accent` and white, hover `--accent-hover`. Secondary uses `--inset`, hover tint and accent text. Compact buttons use 31px minimum height, 8px corners. Icon buttons are 33px squares with 9px corners and muted foreground. Disabled buttons have 48% opacity.
+- **Search:** 39px high, 10px radius, inset surface, leading search icon and muted placeholder. Focus reveals the surface and `--focus` border.
+- **Navigation:** 41px minimum height, 7px 10px padding, 10px corners. Selected destinations use `--selected`, `--accent-strong`, and 700 weight. Folder links use a 36px minimum height, chevrons, and focus path disclosure.
+- **Library rows and inspector:** 58px minimum height, 6px 10px padding, icon, title, author/publication metadata, year and file indicator. Selected row uses tint, accent line and 9px corners. Use thin section rules in the inspector.
+- **Continue reading:** shallow card, theme sunburst, editorial title, tilted preview of last PDF page (page 1 by default). Preview and Resume reading both open the paper. Keep space for references.
+- **Reader:** active 9px tabs use surface and accent line, with separate close buttons. 32px page and zoom controls use tabular numbers. Notes and highlights sit in the optional annotation panel. Annotation entries use warm color, 9px radius and 9px padding. Citation actions expose provenance and exact PDF page links.
+- **Dialogs and settings:** 21px corners, 22px content padding, surface and thin border. Keep import decisions and primary confirmation in view; scroll long content inside. Agent permissions use labeled 42×24px switches (18px thumb), neutral when off and accent when on; include disabled and forced-color states. Show shared collections and client configuration together.
+- **Feedback:** danger and positive palettes pair readable status text with recovery actions. Sync and citation status carry provenance.
+- **Research map and statistics:** show all in-scope groups initially. Node size represents paper count; connections represent shared example papers. Selection emphasizes neighbors and reveals examples and View papers. Dense maps use a viewport-sized canvas, cached overview, search and paginated lists. Stats use cobalt bars, tabular counts, clickable groups and consistent folder scope.
+
+## Do's and Don'ts
+
+### Do:
+- **Do** use semantic CSS variables in style.css for every theme-aware surface, text color, focus ring, state, and graph color.
+- **Do** use the shared button, search, navigation, field, dialog, and list patterns before introducing a component variant.
+- **Do** keep the Library sidebar anchored around primary destinations, with the folder tree independently scrollable and Settings at the bottom.
+- **Do** let the document title and physical PDF page lead the reader, and reserve warm annotation colors for excerpts and highlights.
+- **Do** use the Continue reading sunburst and tilted PDF preview as the signature reading feature across all themes.
+- **Do** keep dense map nodes on a viewport-sized canvas and defer labels until selection or zoom; preserve the list and search paths.
+- **Do** test keyboard focus, reduced motion, narrow windows, and light, dark, and sepia themes.
+
+### Don't:
+- **Don't** add a repeated Library title or product logo above the sidebar navigation.
+- **Don't** hard-code light-theme colors on interactive components that also appear in dark or sepia.
+- **Don't** use decorative backgrounds, badges, cards, or large headings that consume research space.
+- **Don't** render an artificial graph connection or label a sampled overlap as a full-membership relationship.

@@ -696,10 +696,24 @@ def check_full_group_map(browser, url, width):
     page.get_by_role("button", name="Explore groups").click()
     graph = page.get_by_role("region", name="Research group map")
     nodes = graph.locator('[data-map-node]')
-    expect(nodes).to_have_count(13)
+    expect(nodes).to_have_count(42)
+    expect(page.get_by_role("button", name="Show all groups")).to_have_attribute("aria-pressed", "true")
     page.get_by_role("button", name="Show all groups").click()
-    expect(nodes).to_have_count(43)
+    expect(nodes).to_have_count(25)
+    page.get_by_role("button", name="Show all groups").click()
+    expect(nodes).to_have_count(42)
     expect(graph.get_by_role("button", name="Topic 42", exact=True)).to_have_count(1)
+    assert graph.locator('[data-map-anchor]').count() == 0
+    assert graph.locator('[data-map-from]').count() > 0
+    if width >= 1050:
+        page.get_by_role("list", name="Map groups").get_by_role("button", name="Topic 42 1").click()
+        expect(graph.get_by_role("button", name="Topic 42", exact=True)).to_have_attribute("aria-pressed", "true")
+        expect(page.get_by_role("region", name="Selected group")).to_contain_text("Topic 42")
+        expect(graph.locator(".map-neighbor")).not_to_have_count(0)
+        page.get_by_role("region", name="Selected group").locator(".map-neighbor-row").first.click()
+        expect(graph.get_by_role("button", name="Topic 42", exact=True)).to_have_attribute("aria-pressed", "false")
+        graph.press("Escape")
+        expect(graph.locator('[aria-pressed="true"]')).to_have_count(0)
     graph.hover(position={"x": 85, "y": 75})
     page.mouse.wheel(0, -600)
     assert graph.evaluate("(map) => map.scrollWidth > map.clientWidth && map.scrollLeft > 0")
@@ -719,6 +733,50 @@ def check_full_group_map(browser, url, width):
     page.get_by_role("button", name="Back to map").click()
     expect(page.get_by_role("button", name="Show all groups")).to_have_attribute("aria-pressed", "true")
     page.close()
+
+def check_dense_group_map(browser, url, width):
+    page = browser.new_page(viewport={"width": width, "height": 700})
+    page.add_init_script(FIXTURE + """
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      window.__TAURI_INTERNALS__.invoke = (name, args) => {
+        if (name === 'research_groups') return Array.from({length: args.showAll ? 2500 : 25}, (_, index) => ({
+          key: 'group-' + index, label: 'Topic ' + String(index + 1),
+          paper_count: 1, example_paper_ids: ['ref-' + Math.floor(index / 20)],
+        })).filter(group => !args.query || group.label.toLowerCase().includes(args.query.toLowerCase()));
+        return invoke(name, args);
+      };
+    """)
+    page.goto(url)
+    if width <= 940:
+        page.get_by_role("combobox", name="Library views").select_option("research-map")
+    else:
+        page.get_by_role("button", name="Research map", exact=True).click()
+    graph = page.get_by_role("region", name="Research group map")
+    canvas = graph.locator("canvas")
+    expect(canvas).to_be_visible()
+    expect(page.get_by_role("button", name="Show all groups")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator(".map-caption")).to_contain_text("2,500 groups")
+    expect(graph.locator("[data-map-node]")).to_have_count(0)
+    expect(page.get_by_role("list", name="Map groups").locator("li")).to_have_count(50)
+    page.get_by_role("button", name="Next groups", exact=True).click()
+    page.get_by_role("list", name="Map groups").get_by_role("button", name="Topic 51 1", exact=True).click()
+    expect(page.get_by_role("region", name="Selected group")).to_contain_text("Topic 51")
+    assert graph.evaluate("(map) => map.scrollWidth > map.clientWidth")
+    page.get_by_role("button", name="Fit map").click()
+    canvas.hover(position={"x": 85, "y": 75})
+    page.mouse.wheel(0, -600)
+    assert graph.evaluate("(map) => map.scrollLeft > 0")
+    assert canvas.evaluate("(canvas) => canvas.width <= canvas.parentElement.parentElement.clientWidth * 2")
+    page.get_by_role("button", name="List", exact=True).click()
+    expect(page.get_by_role("list", name="Research groups").locator("li")).to_have_count(100)
+    page.get_by_role("button", name="Next", exact=True).click()
+    expect(page.locator(".map-full-list-pager")).to_contain_text("101–200")
+    page.get_by_role("button", name="Map", exact=True).click()
+    page.get_by_role("searchbox", name="Find a group").fill("Topic 2500")
+    expect(graph.get_by_role("button", name="Topic 2500", exact=True)).to_be_visible()
+    expect(graph.locator("canvas")).to_have_count(0)
+    page.close()
+
 
 def check_stats_workspace(browser, url, width):
     page = browser.new_page(viewport={"width": width, "height": 650})
@@ -1972,6 +2030,8 @@ def main():
             print(f"Pinned sidebar and keyboard shortcuts passed at {width}px")
             check_full_group_map(browser, url, width)
             print(f"Full map, wheel zoom, pan and List passed at {width}px")
+            check_dense_group_map(browser, url, width)
+            print(f"Dense canvas map, paging, zoom and search passed at {width}px")
             check_stats_workspace(browser, url, width)
             print(f"Library stats and Research map passed at {width}px")
         check_library_pdf_preview(browser, url)

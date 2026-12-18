@@ -2205,7 +2205,7 @@ function openRelatedReference(id) {
 
 function groupDraft(collection, kind = 'topic', query = '') {
   return { collection: collection?.id ?? null, collectionName: collection?.name || 'your library',
-    kind, view: 'map', query, groups: [], loading: true };
+    kind, view: 'map', query, groups: [], loading: true, showAll: true, listPage: 0 };
 }
 
 function browseGroups() {
@@ -2252,6 +2252,7 @@ function loadGroups(draft, delay = 0) {
   draft.opening = false;
   draft.selectedGroup = undefined;
   draft.camera = undefined;
+  draft.listPage = 0;
   paintGroups(draft);
   draft.timer = setTimeout(async () => {
     if (!groupsSurface(draft)) return;
@@ -2279,6 +2280,7 @@ async function openResearchGroup(key) {
   if (!group || draft.loading || draft.opening) return;
   const request = draft.request;
   const scope = { kind: draft.kind, key, label: group.label, collection: draft.collection };
+  draft.selectedGroup = key;
   draft.opening = true;
   paintGroups(draft);
   try {
@@ -2980,6 +2982,13 @@ async function controls(target) {
       loadGroups(state.groupDraft);
       groupsSurface(state.groupDraft)?.querySelector('#research-group-query')?.focus();
       break;
+    case 'group-list-page': {
+      const draft = state.groupDraft;
+      draft.listPage = Number(value);
+      paintGroups(draft);
+      groupsSurface(draft)?.querySelector('[data-desktop="group-list-page"]:not(:disabled)')?.focus();
+      break;
+    }
     case 'group-open':
       await openResearchGroup(value);
       break;
