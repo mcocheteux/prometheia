@@ -8,11 +8,15 @@ const singleLine = text => markdownText(text).replace(/\s+/gu, ' ').trim();
 const cell = text => markdownText(text).replace(/\r\n?|\n/g, '<br>');
 const quotedText = text => markdownText(text).split(/\r\n?|\n/).map(line => `> ${line}`).join('\n');
 
-function publicationLink(item) {
+function publicationLink(item, validatedUrl) {
   const doi = doiKey(item?.fields.DOI);
   if (/^10\.\d{4,9}\/\S+$/u.test(doi)) {
     const url = doi.split('/').map(encodeURIComponent).join('/').replace(/[()]/g, char => char === '(' ? '%28' : '%29');
     return `[DOI](https://doi.org/${url})`;
+  }
+  if (validatedUrl) {
+    const link = validatedUrl(item);
+    return link ? `[Publication](<${link}>)` : '';
   }
   try {
     const link = new URL(item?.fields.url);
@@ -25,11 +29,11 @@ function publicationLink(item) {
   return '';
 }
 
-function citedPage(row, item, key, rects = []) {
+function citedPage(row, item, key, rects = [], options = {}) {
   const name = singleLine(item?.title || row.title || 'Source PDF');
-  const parts = [`[${name} · PDF p. ${row.page}](${sourceLink(row.attachment, row.page, rects)})`];
+  const parts = [`[${name} · PDF p. ${row.page}](${(options.sourceLink || sourceLink)(row.attachment, row.page, rects)})`];
   if (key) parts.push(`[@{${key}}, p. ${row.page}]`);
-  const publication = publicationLink(item);
+  const publication = publicationLink(item, options.validatedUrl);
   if (publication) parts.push(publication);
   return parts.join(' · ');
 }
@@ -38,7 +42,7 @@ export function formatSearchPassage(hit, item, key) {
   return `${quotedText(hit.excerpt)}\n\n${citedPage(hit, item, key, hit.rects)}${hit.ocr ? ' · OCR excerpt' : ''}`;
 }
 
-export function projectExport(title, { clips, evidence }, references, citationKey, folderSources = [], aliases = {}) {
+export function projectExport(title, { clips, evidence }, references, citationKey, folderSources = [], aliases = {}, options = {}) {
   const byId = new Map(references.map(item => [item.id, item]));
   const attachments = new Map(references.flatMap(item => item.attachments.map(file => [file.id, item])));
   const sources = new Map(folderSources.filter(isBibliographyReference).map(item => [item.id, { item, key: citationKey(item) }]));
@@ -49,7 +53,7 @@ export function projectExport(title, { clips, evidence }, references, citationKe
     if (item && isBibliographyReference(item)) {
       if (!sources.has(item.id)) sources.set(item.id, { item, key: citationKey(item) });
     }
-    return citedPage(row, item, sources.get(item?.id)?.key, rects);
+    return citedPage(row, item, sources.get(item?.id)?.key, rects, options);
   }
 
   const report = [`# ${singleLine(title)}`];

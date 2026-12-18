@@ -128,7 +128,8 @@ pub(super) fn evidence_groups(db: &Connection, papers: &[String]) -> Result<Vec<
             .filter(|group| group.evidence_paper_ids.len() >= 2)
             .collect();
         ranked.sort_by(|a, b| {
-            b.title_count.cmp(&a.title_count)
+            b.title_count
+                .cmp(&a.title_count)
                 .then_with(|| b.evidence_paper_ids.len().cmp(&a.evidence_paper_ids.len()))
                 .then_with(|| a.key.cmp(&b.key))
         });
@@ -201,7 +202,13 @@ impl Library {
         query: Option<&str>,
         collection: Option<&str>,
     ) -> Result<Vec<ResearchGroup>> {
-        let (_, groups) = list_groups(&self.connect()?, kind, query, Scope::Local(collection), Some(25))?;
+        let (_, groups) = list_groups(
+            &self.connect()?,
+            kind,
+            query,
+            Scope::Local(collection),
+            Some(25),
+        )?;
         Ok(groups)
     }
 
@@ -211,8 +218,100 @@ impl Library {
         query: Option<&str>,
         collection: Option<&str>,
     ) -> Result<Vec<ResearchGroup>> {
-        let (_, groups) = list_groups(&self.connect()?, kind, query, Scope::Local(collection), None)?;
+        let (_, groups) = list_groups(
+            &self.connect()?,
+            kind,
+            query,
+            Scope::Local(collection),
+            None,
+        )?;
         Ok(groups)
+    }
+
+    /// Build a sparse desktop graph from complete group memberships. The
+    /// examples returned by list_research_groups are deliberately capped and
+    /// cannot establish the true overlap between groups.
+    pub fn research_group_map_links(
+        &self,
+        kind: &str,
+        keys: &[String],
+        collection: Option<&str>,
+    ) -> Result<Vec<(usize, usize, usize)>> {
+        let kind = Kind::parse(kind)?;
+        let indices: BTreeMap<_, _> = keys
+            .iter()
+            .enumerate()
+            .map(|(i, key)| (key.as_str(), i))
+            .collect();
+        let dense = keys.len() > 64;
+        let mut memberships = vec![Vec::<usize>::new(); keys.len()];
+        let mut candidates = BTreeSet::new();
+        visit_groups(
+            &self.connect()?,
+            kind,
+            Scope::Local(collection),
+            |paper, _, labels| {
+                let mut members = labels
+                    .keys()
+                    .filter_map(|key| indices.get(key.as_str()).copied())
+                    .collect::<Vec<_>>();
+                members.sort_unstable();
+                for (position, &group) in members.iter().enumerate() {
+                    memberships[group].push(paper);
+                    if dense {
+                        // Connect to representative recurring groups and nearby
+                        // ranked groups. Exact overlap is calculated below.
+                        for &peer in members
+                            .iter()
+                            .take(2)
+                            .chain(members.iter().skip(position.saturating_sub(2)).take(5))
+                        {
+                            if peer != group {
+                                candidates.insert((group.min(peer), group.max(peer)));
+                            }
+                        }
+                    } else {
+                        for &peer in members.iter().skip(position + 1) {
+                            candidates.insert((group, peer));
+                        }
+                    }
+                }
+            },
+        )?;
+        let mut links = candidates
+            .into_iter()
+            .map(|(from, to)| {
+                let (left, right) = (&memberships[from], &memberships[to]);
+                let mut i = 0;
+                let mut j = 0;
+                let mut count = 0;
+                while i < left.len() && j < right.len() {
+                    match left[i].cmp(&right[j]) {
+                        std::cmp::Ordering::Less => i += 1,
+                        std::cmp::Ordering::Greater => j += 1,
+                        std::cmp::Ordering::Equal => {
+                            count += 1;
+                            i += 1;
+                            j += 1;
+                        }
+                    }
+                }
+                (from, to, count)
+            })
+            .collect::<Vec<_>>();
+        links.sort_by_key(|&(from, to, count)| (std::cmp::Reverse(count), from, to));
+        if dense {
+            let mut degree = vec![0; keys.len()];
+            links.retain(|&(from, to, _)| {
+                if degree[from] >= 3 && degree[to] >= 3 {
+                    return false;
+                }
+                degree[from] += 1;
+                degree[to] += 1;
+                true
+            });
+        }
+        Ok(links)
     }
 
     pub fn research_group_papers(

@@ -1,0 +1,161 @@
+{
+  "date": "2026-12-18",
+  "host": "Intel Core i7-14650HX, Linux x86_64, 15 GiB RAM",
+  "display": "Xvfb 1360x900, software rendering, no network",
+  "baseline": "Prometheia Tauri 0.6.0+local.pr24 (bd90f95562449f65b0c18117025af189c44bfe95)",
+  "fixture": {
+    "references": 10000,
+    "attached_pdfs": 20,
+    "sha256_sqlite": "c1f1e7175f11b859c99790c5eaf6ba45dbf38de6dc88107147c7ba9ff62b71e8"
+  },
+  "build_sha256": {
+    "GPUI": "b78060d47ee10ffefca71958c28b583a7093bb6ca92eefb9e65c517f297bada2",
+    "Tauri": "2a604d41df5e00d3e9ce8039c6d45b80ce62c005cb3fb2ee038bd5e057165b68",
+    "PDFium_chromium_7881": "f728930966f503652b92acc89b9374a2eeca00ce42e26dccd3e4b5c5161b2d64"
+  },
+  "trials_per_application": 5,
+  "searches_per_trial": 4,
+  "median": {
+    "GPUI": {
+      "startup_ms": 720.2,
+      "search_ms": 55.05,
+      "pdf_ms": 145.6,
+      "library_pss_mib": 163.45,
+      "reader_pss_mib": 188.78
+    },
+    "Tauri": {
+      "startup_ms": 690.3,
+      "search_ms": 230.9,
+      "pdf_ms": 281.7,
+      "library_pss_mib": 265.43,
+      "reader_pss_mib": 302.85
+    }
+  },
+  "samples": {
+    "GPUI": [
+      {
+        "startup_ms": 1137.0,
+        "search_ms": [
+          69.5,
+          82.7,
+          69.7,
+          70.2
+        ],
+        "pdf_ms": 257.6,
+        "library_pss_mib": 168.55,
+        "reader_pss_mib": 194.22
+      },
+      {
+        "startup_ms": 758.8,
+        "search_ms": [
+          53.5,
+          55.4,
+          54.4,
+          60.1
+        ],
+        "pdf_ms": 142.5,
+        "library_pss_mib": 162.97,
+        "reader_pss_mib": 188.1
+      },
+      {
+        "startup_ms": 662.8,
+        "search_ms": [
+          58.5,
+          54.6,
+          53.4,
+          50.5
+        ],
+        "pdf_ms": 150.9,
+        "library_pss_mib": 163.22,
+        "reader_pss_mib": 188.8
+      },
+      {
+        "startup_ms": 720.2,
+        "search_ms": [
+          54.5,
+          56.1,
+          56.5,
+          50.6
+        ],
+        "pdf_ms": 145.6,
+        "library_pss_mib": 163.67,
+        "reader_pss_mib": 188.78
+      },
+      {
+        "startup_ms": 635.8,
+        "search_ms": [
+          54.2,
+          53.1,
+          54.7,
+          55.5
+        ],
+        "pdf_ms": 145.2,
+        "library_pss_mib": 163.45,
+        "reader_pss_mib": 188.51
+      }
+    ],
+    "Tauri": [
+      {
+        "startup_ms": 1523.1,
+        "search_ms": [
+          265.1,
+          246.3,
+          262.2,
+          234.8
+        ],
+        "pdf_ms": 329.8,
+        "library_pss_mib": 267.25,
+        "reader_pss_mib": 314.98
+      },
+      {
+        "startup_ms": 1018.9,
+        "search_ms": [
+          260.5,
+          228.9,
+          270.5,
+          229.5
+        ],
+        "pdf_ms": 355.2,
+        "library_pss_mib": 268.11,
+        "reader_pss_mib": 302.85
+      },
+      {
+        "startup_ms": 581.0,
+        "search_ms": [
+          217.6,
+          231.4,
+          230.4,
+          243.5
+        ],
+        "pdf_ms": 223.8,
+        "library_pss_mib": 265.43,
+        "reader_pss_mib": 302.77
+      },
+      {
+        "startup_ms": 566.8,
+        "search_ms": [
+          220.6,
+          222.7,
+          217.7,
+          223.7
+        ],
+        "pdf_ms": 193.4,
+        "library_pss_mib": 264.43,
+        "reader_pss_mib": 300.92
+      },
+      {
+        "startup_ms": 690.3,
+        "search_ms": [
+          245.3,
+          235.8,
+          211.9,
+          222.8
+        ],
+        "pdf_ms": 281.7,
+        "library_pss_mib": 264.88,
+        "reader_pss_mib": 302.98
+      }
+    ]
+  },
+  "notes": "Other CPU activity increased the latency of the first paired trials. All completed trials are retained."
+}

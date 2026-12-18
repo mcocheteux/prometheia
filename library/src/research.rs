@@ -138,8 +138,8 @@ struct PdfIndexFailure {
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PdfSearchPage {
-    hits: Vec<PdfHit>,
-    has_more: bool,
+    pub hits: Vec<PdfHit>,
+    pub has_more: bool,
 }
 
 const PDF_SCOPE: &str = "WITH keepers AS MATERIALIZED (

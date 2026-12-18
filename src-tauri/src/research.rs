@@ -282,7 +282,7 @@ fn export_project(
                     )
                 })?;
             let image =
-                crate::research_clipboard::decode_image(&clip.image).map_err(Error::Invalid)?;
+                crate::clip_image::decode_image(&clip.image).map_err(Error::Invalid)?;
             if !image.starts_with(&[0xff, 0xd8, 0xff]) {
                 return Err(Error::Invalid("A saved figure is not a JPEG image.".into()));
             }
