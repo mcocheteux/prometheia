@@ -3,6 +3,9 @@ CREATE TABLE IF NOT EXISTS refs (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL, authors TEXT NOT NULL,
     fields TEXT NOT NULL, tags TEXT NOT NULL, zotero_key TEXT, starred INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS deleted_references (
+    reference_id TEXT PRIMARY KEY
+);
 CREATE TABLE IF NOT EXISTS crossref_metrics (
     doi TEXT PRIMARY KEY, citation_count INTEGER, reference_count INTEGER,
     checked_at INTEGER NOT NULL

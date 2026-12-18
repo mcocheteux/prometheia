@@ -55,6 +55,7 @@ export const fileReferences = (references, collection) => invoke('file_reference
 export const moveReferencesBetweenCollections = (references, source, destination) =>
   invoke('move_references_between_collections', { references, source, destination });
 export const undoFolderMove = receipt => invoke('undo_folder_move', { receipt });
+export const deleteReferences = references => invoke('delete_references', { references });
 export const removeReferencesFromCollection = (references, collection) =>
   invoke('remove_references_from_collection', { references, collection });
 export const selectLocalPdfs = () => open({

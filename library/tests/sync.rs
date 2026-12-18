@@ -437,3 +437,26 @@ fn repairs_a_corrupt_local_pdf_with_the_verified_saved_object() {
     assert!(library.sync(&target).unwrap_err().to_string().contains("checksum"));
     assert_eq!(fs::read(path).unwrap(), b"Unreadable");
 }
+
+#[test]
+fn deleted_reference_stays_deleted_across_sync_and_offline_edits() {
+    let first = tempdir().unwrap();
+    let second = tempdir().unwrap();
+    let remote = tempdir().unwrap();
+    let a = Library::open(first.path()).unwrap();
+    let b = Library::open(second.path()).unwrap();
+    let target = SyncTarget::Folder { path: remote.path().display().to_string() };
+    a.add_reference("To delete", "", "").unwrap();
+    a.add_reference("Keep", "", "").unwrap();
+    a.sync(&target).unwrap();
+    b.sync(&target).unwrap();
+    let id = a.snapshot().unwrap().references.into_iter().find(|r| r.title == "To delete").unwrap().id;
+    b.star(&id, true).unwrap();
+    a.delete_references(&[id]).unwrap();
+    a.sync(&target).unwrap();
+    b.sync(&target).unwrap();
+    assert_eq!(b.snapshot().unwrap().references.len(), 1);
+    assert_eq!(b.snapshot().unwrap().references[0].title, "Keep");
+    a.sync(&target).unwrap();
+    assert_eq!(a.snapshot().unwrap().references.len(), 1);
+}

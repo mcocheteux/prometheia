@@ -109,3 +109,26 @@ fn files_a_whole_large_result_without_the_sql_parameter_limit() {
     );
     assert_eq!(library.snapshot().unwrap().references.len(), ids.len());
 }
+
+#[test]
+fn deletes_reference_family_and_dependents_without_deleting_folders() {
+    let work = tempdir().unwrap();
+    let library = Library::open(work.path()).unwrap();
+    let db = Connection::open(work.path().join("library.sqlite")).unwrap();
+    db.execute_batch("INSERT INTO collections (id,name,library) VALUES ('folder','Folder','Fixture');
+        INSERT INTO refs (id,title,kind,authors,fields,tags) VALUES ('keeper','Keeper','journalArticle','[]','{}','[]'), ('alias','Alias','journalArticle','[]','{}','[]'), ('other','Other','journalArticle','[]','{}','[]');
+        INSERT INTO memberships VALUES ('folder','keeper',0),('folder','other',1);
+        INSERT INTO attachments (id,reference_id,title,filename) VALUES ('pdf','alias','File','file.pdf');
+        INSERT INTO notes VALUES ('note','alias','pdf','Note','Body');
+        INSERT INTO note_edits (note_id,plain_text) VALUES ('note','Edited');
+        INSERT INTO annotations VALUES ('mark','pdf',1,'quote','','yellow','1','{}','1','');
+        INSERT INTO annotation_edits (annotation_id,text) VALUES ('mark','Edited');").unwrap();
+    library.merge_refs("keeper", "alias").unwrap();
+    assert!(library.delete_references(&["keeper".into(),"missing".into()]).is_err());
+    assert_eq!(library.delete_references(&["keeper".into(), "alias".into()]).unwrap(), 1);
+    let snapshot = library.snapshot().unwrap();
+    assert_eq!(snapshot.references.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["other"]);
+    assert_eq!(snapshot.collections.len(), 1);
+    assert_eq!(db.query_row("SELECT count(*) FROM deleted_references", [], |r| r.get::<_,usize>(0)).unwrap(), 2);
+    assert_eq!(db.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get::<_,usize>(0)).unwrap(), 0);
+}

@@ -805,6 +805,7 @@ def check_paper_citation_map(browser, url, width):
           edges: [{from:'ref',to:'second',attachment_id:'pdf',page:1}],
           indexed_papers: 1,
           openalex_checked: args.enrich ? 3 : 0,
+          openalex_matched: args.enrich ? 3 : 0,
           openalex_eligible: 3,
           openalex_edges: args.enrich ? [{from:'ref',to:'second',work_id:'W1'},{from:'second',to:'third',work_id:'W2'}] : []
         };
@@ -824,7 +825,7 @@ def check_paper_citation_map(browser, url, width):
     graph=page.get_by_role("region", name="Paper citation map")
     expect(graph.locator("[data-map-node]")).to_have_count(3)
     expect(graph.locator("[data-map-from][marker-end]")).to_have_count(1)
-    expect(page.get_by_text("1 of 3 papers indexed · 1 DOI link")).to_be_visible()
+    expect(page.get_by_text("1 of 3 papers indexed · 1 PDF identifier link")).to_be_visible()
     expect(page.get_by_role("button", name="Index PDFs", exact=True)).to_be_visible()
     expect(page.get_by_role("region", name="Selected paper")).to_be_hidden()
     graph.get_by_role("button", name="Calibration study", exact=True).click()
@@ -1077,7 +1078,7 @@ def check_continue_reading_preview(browser, url):
             assert dominant_color(cover) == "green"
             page.locator('.paper-row[data-value="ref"]').click()
             assert dominant_color(inspector) == "red"
-            page.get_by_role("button", name="Open saved PDF page").click()
+            page.locator("[data-reading-preview]").click()
             page.wait_for_function("window.pdfLoads.length === 1")
             page.evaluate("window.finishPdf()")
             rendered = page.locator('.pdf-page[data-painted="true"]')
@@ -1159,6 +1160,53 @@ def check_desktop_inspector_preference(browser, url):
     page.locator(".reference-tools > summary").click()
     expect(page.get_by_role("button", name="Duplicates")).to_be_visible()
     expect(page.get_by_role("button", name="Missing PDFs")).to_be_visible()
+    page.close()
+
+
+def check_adjustable_sidebars(browser, url):
+    page = browser.new_page(viewport={"width": 1440, "height": 800})
+    page.add_init_script(FIXTURE)
+    page.goto(url)
+    nav = page.get_by_role("complementary", name="Library navigation")
+    details = page.get_by_role("complementary", name="Reference details")
+    left = page.get_by_role("separator", name="Resize folder navigation")
+    right = page.get_by_role("separator", name="Resize reference details")
+    expect(left).to_be_visible()
+    expect(right).to_be_visible()
+    original_left = nav.bounding_box()["width"]
+    original_right = details.bounding_box()["width"]
+    handle = left.bounding_box()
+    page.mouse.move(handle["x"] + handle["width"] / 2, 220)
+    page.mouse.down()
+    page.mouse.move(handle["x"] + handle["width"] / 2 + 74, 220, steps=8)
+    page.mouse.up()
+    assert nav.bounding_box()["width"] > original_left + 60
+    right.focus()
+    right.press("ArrowLeft")
+    assert details.bounding_box()["width"] > original_right
+    adjusted_left = nav.bounding_box()["width"]
+    adjusted_right = details.bounding_box()["width"]
+    page.reload()
+    assert nav.bounding_box()["width"] == adjusted_left
+    assert details.bounding_box()["width"] == adjusted_right
+    page.get_by_role("button", name="Reference details", exact=True).click()
+    expect(right).to_be_hidden()
+    page.get_by_role("button", name="Reference details", exact=True).click()
+    expect(right).to_be_visible()
+    assert details.bounding_box()["width"] == adjusted_right
+    page.get_by_role("button", name="Research map", exact=True).click()
+    expect(left).to_be_visible()
+    assert nav.bounding_box()["width"] == adjusted_left
+    expect(right).to_have_count(0)
+    page.get_by_role("button", name="Library", exact=True).click()
+    left.dblclick(position={"x":4,"y":180})
+    right.dblclick(position={"x":4,"y":180})
+    assert nav.bounding_box()["width"] == original_left
+    assert details.bounding_box()["width"] == original_right
+    page.set_viewport_size({"width": 640, "height": 800})
+    expect(left).to_be_hidden()
+    expect(right).to_be_hidden()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.close()
 
 
@@ -1535,6 +1583,71 @@ def check_collection_removal(browser, url, width):
     if width <= 940:
         page.get_by_role("button", name="Reference details", exact=True).click()
     expect(page.get_by_role("button", name="Calibration PDF", exact=True)).to_be_visible()
+    page.close()
+
+
+def check_reference_deletion(browser, url):
+    page = browser.new_page(viewport={"width": 1360, "height": 800})
+    page.add_init_script(FIXTURE + """
+      (() => {
+        const invoke = window.__TAURI_INTERNALS__.invoke;
+        let removed = false;
+        const deleted = new Set();
+        window.deletionRequests = [];
+        window.singleRemovalRequests = [];
+        window.__TAURI_INTERNALS__.invoke = async (name, args) => {
+          if (name === 'remove_references_from_collection') {
+            window.singleRemovalRequests.push(args);
+            removed = true;
+            return args.references.length;
+          }
+          if (name === 'delete_references') {
+            window.deletionRequests.push(args.references);
+            args.references.forEach(id => deleted.add(id));
+            return args.references.length;
+          }
+          const response = await invoke(name, args);
+          if (name === 'library_snapshot') {
+            const base = response.references[0];
+            response.references.push({...base, id:'other', title:'Other paper', attachments:[], annotations:[]});
+            if (removed) base.collections = [];
+            response.references = response.references.filter(row => !deleted.has(row.id));
+          }
+          return response;
+        };
+      })();
+    """)
+    page.goto(url)
+    nav = page.get_by_role("complementary", name="Library navigation")
+    nav.get_by_role("button", name="Calibration", exact=True).click()
+    page.locator('.paper-row[data-value="ref"]').click()
+    page.locator('.paper-actions > summary').click()
+    page.get_by_role("button", name="Remove from folder").click()
+    dialog = page.get_by_role("dialog", name="Remove from collection")
+    dialog.get_by_role("button", name="Remove reference").click()
+    expect(page.locator('.paper-row[data-value="ref"]')).to_have_count(0)
+    nav.get_by_role("button", name="Library", exact=True).click()
+    expect(page.locator('.paper-row[data-value="ref"]')).to_be_visible()
+    page.locator('.paper-row[data-value="ref"]').click()
+    page.locator('.paper-actions > summary').click()
+    page.get_by_role("button", name="Delete from library").click()
+    dialog = page.get_by_role("dialog", name="Delete from library")
+    expect(dialog.get_by_role("button", name="Cancel")).to_be_focused()
+    dialog.get_by_role("button", name="Cancel").click()
+    assert page.evaluate("window.deletionRequests") == []
+    page.locator('.paper-actions > summary').click()
+    page.get_by_role("button", name="Delete from library").click()
+    dialog.get_by_role("button", name="Delete reference").click()
+    expect(page.locator('.paper-row[data-value="ref"]')).to_have_count(0)
+    expect(page.locator('.paper-row[data-value="other"]')).to_be_visible()
+    page.get_by_role("button", name="Select", exact=True).click()
+    deletion = page.get_by_role("button", name="Delete from library", exact=True)
+    expect(deletion).to_be_disabled()
+    page.get_by_role("checkbox", name="Select all results").check()
+    deletion.click()
+    dialog.get_by_role("button", name="Delete reference").click()
+    expect(page.locator('.paper-row')).to_have_count(0)
+    assert page.evaluate("window.deletionRequests") == [["ref"], ["other"]]
     page.close()
 
 
@@ -2159,6 +2272,8 @@ def main():
         print("Continue reading previews passed the saved page, fallback, and shared thumbnail checks")
         check_compact_library(browser, url)
         check_desktop_inspector_preference(browser, url)
+        check_adjustable_sidebars(browser, url)
+        print("Sidebar resizing, keyboard sizing, persisted widths and compact layout passed")
         print("Desktop inspector collapse, persistent preference and consolidated actions passed")
         print("Compact library passed visible rows, partial attachments, and details drawer keyboard navigation")
         check_persistent_citation_key(browser, url)
@@ -2347,7 +2462,12 @@ def main():
             dialog.get_by_role("button", name="Delete", exact=True).click()
             expect(dialog).to_be_hidden()
             expect(page.locator(".reader-notes").get_by_text("Revised observation.", exact=True)).to_have_count(0)
-            page.get_by_role("button", name="Undo note deletion").press("Enter")
+            undo = page.get_by_role("button", name="Undo note deletion")
+            expect(dialog).to_be_hidden()
+            expect(undo).to_be_visible()
+            undo.focus()
+            expect(undo).to_be_focused()
+            undo.press("Enter")
             expect(panel.get_by_text("Revised observation.", exact=True)).to_be_visible()
             expect(page.get_by_role("button", name="Edit note: Observation")).to_be_focused()
             page.get_by_role("button", name="Edit highlight", exact=True).click()
@@ -2357,7 +2477,12 @@ def main():
             page.get_by_role("button", name="Edit highlight", exact=True).click()
             dialog.get_by_role("button", name="Delete", exact=True).click()
             expect(page.locator(".pdf-highlight")).to_have_count(0)
-            page.get_by_role("button", name="Undo highlight deletion").press("Enter")
+            undo = page.get_by_role("button", name="Undo highlight deletion")
+            expect(dialog).to_be_hidden()
+            expect(undo).to_be_visible()
+            undo.focus()
+            expect(undo).to_be_focused()
+            undo.press("Enter")
             expect(page.locator(".pdf-highlight")).to_have_attribute("title", "Revised highlight")
             page.get_by_role("button", name="Highlight current match").press("Enter")
             expect(dialog.locator('textarea[name="text"]')).to_have_value("fixture")
@@ -2620,6 +2745,8 @@ def main():
             print(f"Collection removal passed at {width}px")
             check_formatted_bibliography(browser, url, width)
             print(f"Formatted bibliography passed at {width}px")
+        check_reference_deletion(browser, url)
+        print("Single folder removal, confirmed library deletion and bulk deletion passed")
         check_github_repository(browser, url)
         print("GitHub repository button passed")
         print(browser.version)

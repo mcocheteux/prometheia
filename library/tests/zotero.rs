@@ -1438,3 +1438,19 @@ fn can_locate_the_verified_original_when_the_local_object_is_corrupt() {
     assert_eq!(fs::read(path).unwrap(), original);
     assert_eq!(library.pdf(&attachment).unwrap(), original);
 }
+
+#[test]
+fn reimport_does_not_restore_deleted_reference_or_its_children() {
+    let source = tempdir().unwrap();
+    let destination = tempdir().unwrap();
+    let path = source.path().join("zotero.sqlite");
+    Connection::open(&path).unwrap().execute_batch(FIXTURE).unwrap();
+    let library = Library::open(destination.path()).unwrap();
+    library.import_zotero(&path, None).unwrap();
+    let item = library.snapshot().unwrap().references.into_iter().find(|r| r.title == "A real imported title").unwrap();
+    library.delete_references(&[item.id.clone()]).unwrap();
+    library.import_zotero(&path, None).unwrap();
+    let snapshot = library.snapshot().unwrap();
+    assert!(!snapshot.references.iter().any(|r| r.id == item.id));
+    assert!(!snapshot.collections.is_empty());
+}
