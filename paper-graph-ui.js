@@ -571,7 +571,7 @@ export function paperGraphForm(header, draft) {
   } else if (outgoing) {
     empty = graph.source_pdf_indexed
       ? 'No DOI matches to other papers in your library.'
-      : 'This paper has no indexed PDF. Use Search PDFs to index its local attachments.';
+      : 'This paper has no indexed PDF. Choose Index PDFs to index its local attachments.';
     listLabel = 'References matched by DOI';
     footer = 'References are matched to DOIs found in the starting paper.';
   }

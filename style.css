@@ -1432,7 +1432,8 @@ button.contents-section:hover { background: var(--tint); }
 }
 .sidebar-folder-scroll:focus-visible { outline-offset: -2px; }
 .research-sidebar .nav-section { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-.sidebar-sections > .nav-section > .nav-link:nth-child(4) { margin-top: 9px; }
+.sidebar-sections > .nav-section > .nav-link:nth-child(3) { margin-top: 9px; }
+.inbox-badge { margin-left: auto; min-width: 20px; padding: 2px 6px; border-radius: 999px; background: var(--danger-bg); color: var(--danger-ink); font-size: .73rem; font-weight: 700; line-height: 1.2; text-align: center; font-variant-numeric: tabular-nums; }
 .collection-heading { display: flex; align-items: center; justify-content: space-between; padding-inline: 8px 2px; }
 .collection-heading .nav-caption { margin: 0; font-size: .78rem; font-weight: 650; }
 .collection-heading .icon-button { margin-right: 2px; }
@@ -2048,3 +2049,20 @@ button.contents-section:hover { background: var(--tint); }
 .paper-actions > summary svg { margin: 0; transform: none !important; }
 .paper-actions .library-tools-panel { min-width: 180px; }
 .research-map-page .map-coverage { margin-bottom: 8px; }
+
+.library-search-controls { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; max-width: 505px; }
+.library-search-controls .search { flex: 1; min-width: 0; width: auto; }
+.search-mode { flex: none; white-space: nowrap; }
+.topbar--pdf .library-search-controls { max-width: 735px; }
+.unified-pdf-results { margin: 6px 0 14px; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+.unified-pdf-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; }
+.unified-pdf-heading h2 { font-size: .88rem; font-weight: 650; }
+.unified-pdf-heading > span { color: var(--muted); font-size: .76rem; }
+.unified-pdf-heading > button { margin-left: auto; color: var(--accent-strong); }
+.unified-pdf-results .pdf-result-excerpt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.unified-pdf-results .pdf-result-row:last-child { border-bottom: 0; }
+@media (max-width: 560px) {
+  .desktop-library .topbar { flex-wrap: wrap; gap: 7px; }
+  .desktop-library .library-search-controls { flex-basis: 100%; max-width: none; }
+  .desktop-library .top-actions { margin-left: auto; }
+}

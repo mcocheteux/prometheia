@@ -60,7 +60,7 @@ export function agentForm(header, draft, collections, setup, client) {
         ${settingsSwitch('agent_write', 'Allow note creation',
           'Agents can add new notes to shared papers.', draft.allowNoteCreation, !draft.enabled)}
         ${settingsSwitch('agent_projects', 'Allow project proposals',
-          'Review proposed projects, folders, searches, and evidence in Research projects.', draft.allowProjectProposals, !draft.enabled)}
+          'Review proposed projects, folders, searches, and evidence in Projects.', draft.allowProjectProposals, !draft.enabled)}
       </div>
       <details class="mcp-setup">
         <summary>Client setup</summary>

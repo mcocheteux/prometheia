@@ -17,7 +17,7 @@ import { citationStyles, cslJsonBibliography, cslRecord } from './csl.js';
 import { sanitizeBibliographyMarkup } from './citation-markup.js';
 import { citationKey, citationMetadata, isBibliographyReference, writingCitation } from './citation-keys.js';
 import { createResearchFlow, researchCommands, researchDialogs } from './research-flow.js';
-import { doiKey, duplicatePairs, duplicatesView, mergeLibrary, pdfResults, projectsView } from './research-ui.js';
+import { doiKey, duplicatePairs, duplicatesView, mergeLibrary, pdfResults, pdfSearchPreview, projectsView } from './research-ui.js';
 import { authors, createReferenceView, hasMissingPdf, journal, loadRecentPapers, publicationDate, recordRecentPaper,
   referencePage, REFERENCES_PER_PAGE, selectionRange, year } from './library-view.js';
 import { escape, button, value, quiet, importedNotes, noteBody, annotationsPanel, readerAnnotations, readerTabs, readerPageStatus, readerView, searchStatus, readerZoomLevels, adjacentReaderZoom, readerContents } from './reading-ui.js';
@@ -60,7 +60,7 @@ let annotationsOpen = loadAnnotationsPreference();
 const expandedCollections = new Set();
 const starWrites = new Set();
 const state = {
-  library: { references: [], collections: [] }, filter: 'library', selected: null, query: '',
+  library: { references: [], collections: [] }, filter: 'library', selected: null, query: '', searchOrigin: null,
   rawReferences: [],
   selection: null, selectionAnchor: null,
   group: null,
@@ -115,10 +115,27 @@ const bibliography = linkedBibliography(() => ({
 });
 const currentSearch = () => state.research.searches.find(row => state.filter === 'search:' + row.id);
 const pdfMode = () => state.filter === 'pdf-search' || Boolean(currentSearch()?.pdf);
+const searchScope = () => state.library.collections.find(row => row.id === state.filter)?.id ?? null;
+const supportsUnifiedSearch = () => !pdfMode() && !state.group && (state.filter === 'library' || Boolean(searchScope()) || Boolean(currentSearch()));
+const unifiedSearch = () => supportsUnifiedSearch() && Boolean(state.query.trim());
+function refreshUnifiedSearch() {
+  const preview = root.querySelector('[data-unified-pdf-preview]');
+  if (!preview) return;
+  const bookmark = rememberFocus(preview);
+  preview.innerHTML = unifiedSearch() ? pdfSearchPreview(state) : '';
+  restoreFocus(preview, bookmark, () => preview.querySelector('[data-desktop="search-pdf-mode"]'));
+}
+function queueUnifiedSearch() {
+  if (!unifiedSearch()) { researchFlow.cancelPdfSearch(); return; }
+  state.pdfSearch.collection = searchScope();
+  state.pdfSearch.matchMode = 'all';
+  void researchFlow.queuePdfSearch();
+  refreshUnifiedSearch();
+}
 const owner = attachment => state.library.references.find(item => item.attachments.some(file => file.id === attachment));
 const researchFlow = createResearchFlow({
   state, form, dialog, root, render, openDialog, refreshLibrary, header: modalHeader,
-  selectFilter, pdfMode, selectionForReader, startPdf, leaveReader, reportError, notice, queueCaptureCitationCheck,
+  selectFilter, pdfMode, unifiedSearch, refreshUnifiedSearch, selectionForReader, startPdf, leaveReader, reportError, notice, queueCaptureCitationCheck, hydrateGithubRepository,
   citationKey: item => item && (bibliography.reserveKeys()[item.id] || citationKey(item)),
 });
 const desktopIntents = createDesktopIntentQueue({
@@ -203,16 +220,20 @@ function visibleReferences() {
 
 function sidebar(collections) {
   const libraryFilter = ['starred', 'recent', 'duplicates', 'missing-pdfs'].includes(state.filter);
+  const inboxCount = new Set(state.research.inbox.map(id => state.research.merged[id] || id)).size;
+  const activeFilter = state.filter === 'pdf-search'
+    ? state.pdfSearch.collection || (state.searchOrigin?.startsWith('search:') ? state.searchOrigin : 'library')
+    : state.filter;
   const nav = (id, name, glyph, title = name) =>
-    button('filter', `<span>${escape(name)}</span>`, glyph,
-      `nav-link ${id === state.filter || (id === 'library' && libraryFilter) ? 'active' : ''}`,
-      `${value(id)} title="${escape(title)}" aria-label="${escape(name)}" ${id === state.filter ? 'aria-current="page"' : ''}`);
+    button('filter', `<span>${escape(name)}</span>${id === 'inbox' && inboxCount ? `<span class="inbox-badge" aria-hidden="true">${inboxCount > 999 ? '999+' : inboxCount}</span>` : ''}`, glyph,
+      `nav-link ${id === activeFilter || (id === 'library' && libraryFilter) ? 'active' : ''}`,
+      `${value(id)} title="${escape(title)}" aria-label="${escape(name)}" ${id === activeFilter ? 'aria-current="page"' : ''} ${id === 'inbox' && inboxCount ? `aria-description="${inboxCount} ${inboxCount === 1 ? 'paper' : 'papers'} awaiting review"` : ''}`);
   const views = [
-    ['library','Library','library'], ['pdf-search','Search PDFs','search'], ['inbox','Reading inbox','paper'],
-    ['research-map','Research map','graph'], ['projects','Research projects','folder'], ['library-stats','Library stats','stats'],
+    ['library','Library','library'], ['inbox','Inbox','inbox'],
+    ['research-map','Map','graph'], ['projects','Projects','folder'], ['library-stats','Statistics','stats'],
   ];
   const option = (id, name) =>
-    `<option value="${escape(id)}" ${state.filter === id ? 'selected' : ''}>${escape(name)}</option>`;
+    `<option value="${escape(id)}" ${activeFilter === id ? 'selected' : ''}>${escape(name)}</option>`;
   const newCollection = button('collection', '', 'plus', 'icon-button',
     'aria-label="New collection" title="New collection"');
   const attention = Boolean(state.syncStatus?.issue);
@@ -251,7 +272,7 @@ function sidebar(collections) {
       </div>
     </div>
     <div class="compact-library-navigation"><select id="desktop-collection" aria-label="Library views">
-      ${views.map(([id,name]) => option(id, name)).join('')}
+      ${views.map(([id,name]) => option(id, id === 'inbox' && inboxCount ? `${name} (${inboxCount})` : name)).join('')}
       ${libraryFilter ? option(state.filter, ({starred:'Starred', recent:'Recently opened', duplicates:'Duplicates', 'missing-pdfs':'Missing PDFs'})[state.filter]) : ''}
       ${collections.length ? `<optgroup label="Collections">${collections.map(item =>
         option(item.id, '  '.repeat(Math.min(item.depth, 7)) + item.name)).join('')}</optgroup>` : ''}
@@ -357,7 +378,7 @@ function libraryView() {
   if (map || stats) {
     const draft = state.groupDraft;
     const body = map ? researchGroupsForm(
-      `<div class="research-page-heading"><h1 tabindex="-1">Research map</h1>
+      `<div class="research-page-heading"><h1 tabindex="-1">Map</h1>
         ${collectionScope('map-scope', state.library.collections, draft.collection)}</div>`, draft)
       : libraryStats(state.library, state.statsScope, state.statsTopics);
     return `<div class="shell research-shell">${sidebar(collections)}${paneDivider('navigation')}<main class="workspace">
@@ -365,12 +386,12 @@ function libraryView() {
     </main></div>`;
   }
   const special = pdf || ['projects','duplicates'].includes(state.filter);
-  const heading = state.group?.label || saved?.name || collectionNames.get(state.filter) || ({ recent: 'Recently opened', starred: 'Starred', 'missing-pdfs': 'Missing PDFs', inbox: 'Reading inbox' }[state.filter]) || 'Library';
+  const heading = state.group?.label || saved?.name || collectionNames.get(state.filter) || ({ recent: 'Recently opened', starred: 'Starred', 'missing-pdfs': 'Missing PDFs', inbox: 'Inbox' }[state.filter]) || 'Library';
   const items = special ? [] : visibleReferences();
   const searchLabel = pdf ? 'Search PDF text' : state.filter === 'recent' ? 'Search recently opened' : 'Search your library';
-  const top = `<header class="topbar${pdf ? ' topbar--pdf' : ''}"><label class="search">${icon('search')}<input id="desktop-query" type="text"
+  const top = `<header class="topbar${pdf ? ' topbar--pdf' : ''}"><div class="library-search-controls"><label class="search">${icon('search')}<input id="desktop-query" type="text"
       aria-label="${searchLabel}" aria-keyshortcuts="/ Control+K Meta+K"
-      placeholder="${searchLabel}" value="${escape(state.query)}"><kbd>/</kbd></label>
+      placeholder="${supportsUnifiedSearch() ? 'Search papers and PDF text' : searchLabel}" value="${escape(state.query)}"><kbd>/</kbd></label>${button(pdf ? 'search-papers-mode' : 'search-pdf-mode', pdf ? 'All results' : 'PDF text', '', 'secondary small-button search-mode')}</div>
       ${pdf ? '' : `<div class="top-actions">${button('import', 'Import', 'import')}${button('add', 'Add', 'plus', 'primary')}</div>`}</header>`;
   if (special) {
     const content = pdf ? pdfResults(state, saved, collections) : state.filter === 'duplicates' ? duplicatesView(duplicatePairs(state.library.references)) :
@@ -420,9 +441,10 @@ function referenceList(heading, items, saved) {
   const showEmptyLibrary = state.ready && !state.error && !state.library.references.length && state.filter === 'library' && !state.query;
   const empty = state.error || (!state.ready ? 'Opening your library…' : state.filter === 'missing-pdfs' && !state.query
     ? 'No missing PDFs.' : folder && !state.query.trim() && !state.group
-    ? 'No papers filed directly in this folder.' : state.library.references.length
+    ? 'No papers filed directly in this folder.' : unifiedSearch() ? 'No matching paper details.' : state.library.references.length
     ? 'No references found. Try a different search or folder.' : 'Import a Zotero library, add a PDF, or enter a reference.');
   return `${pageTitle}
+      ${unifiedSearch() ? `<div data-unified-pdf-preview>${pdfSearchPreview(state)}</div>` : ''}
       ${state.group ? `<div class="research-toolbar">
         ${button('research-map-back', 'Back to map', 'back', 'secondary small-button')}
         ${button('group-clear', 'Clear group', 'close', 'secondary small-button')}</div>` : ''}
@@ -438,7 +460,7 @@ function referenceList(heading, items, saved) {
         <h2 id="empty-heading">Your library starts here</h2>${quiet(empty)}
         <div class="research-toolbar">${button('import', 'Import from Zotero', 'import', 'primary')}
           ${button('add-pdf', 'Add PDFs', 'paper')}</div></section>`
-        : `<section class="list" aria-label="References"><div class="list-head${shortcuts ? ' has-library-filters' : ''}"><div class="list-heading"><h2>${state.query ? 'Search results' : 'References'}</h2>${plainLibrary && !pageControls ? `<span class="reference-total">${items.length.toLocaleString()} references</span>` : ''}${shortcuts}</div>
+        : `<section class="list" aria-label="References"><div class="list-head${shortcuts ? ' has-library-filters' : ''}"><div class="list-heading"><h2>${state.query ? 'Search results' : 'References'}</h2>${plainLibrary && !pageControls ? `<span class="reference-total">${items.length.toLocaleString()} ${items.length === 1 ? 'reference' : 'references'}</span>` : ''}${shortcuts}</div>
       <div class="list-controls">
         ${pageControls}
         ${!selecting && (shortcuts || canBrowseGroups || items.some(isBibliographyReference)) ? `<details class="library-tools reference-tools">
@@ -2750,6 +2772,8 @@ function reportError(error) {
   } else notice(message);
 }
 function selectFilter(filter, referenceId) {
+  researchFlow.cancelPdfSearch();
+  state.searchOrigin = null;
   inspectorOpen = false;
   const fromShortcut = document.activeElement?.matches('.library-filter');
   if (filter.startsWith('search:')) savedSearchesOpen = true;
@@ -2781,6 +2805,7 @@ function selectFilter(filter, referenceId) {
     void researchFlow.indexAll();
     void researchFlow.queuePdfSearch(true);
   }
+  else if (unifiedSearch()) queueUnifiedSearch();
   if (filter === 'projects') {
     researchFlow.loadProject().catch(reportError);
     refreshAgentProposalCount().catch(reportError);
@@ -2811,6 +2836,28 @@ async function controls(target) {
     case 'refresh-citation-count':
       await hydrateCitationMetrics(true);
       break;
+    case 'search-pdf-mode': {
+      state.searchOrigin = currentSearch() ? state.filter : null;
+      state.pdfSearch.collection = searchScope();
+      state.pdfSearch.matchMode = 'all';
+      state.filter = 'pdf-search';
+      state.group = null;
+      resetSelection();
+      render('#desktop-query');
+      void researchFlow.indexAll();
+      void researchFlow.queuePdfSearch(true);
+      break;
+    }
+    case 'search-papers-mode': {
+      const folder = state.library.collections.some(row => row.id === state.pdfSearch.collection) ? state.pdfSearch.collection : null;
+      const saved = state.research.searches.some(row => 'search:' + row.id === state.searchOrigin && !row.pdf);
+      state.filter = folder || (saved ? state.searchOrigin : 'library');
+      state.searchOrigin = null;
+      state.selected = visibleReferences()[0]?.id;
+      queueUnifiedSearch();
+      render('#desktop-query');
+      break;
+    }
     case 'filter':
       selectFilter(value || 'library');
       break;
@@ -4155,6 +4202,7 @@ root.addEventListener('input', ({ target, isComposing }) => {
   const previousItems = leavingResearch ? null : visibleReferences();
   state.query = target.value;
   if (leavingResearch) state.filter = 'library';
+  queueUnifiedSearch();
   const items = visibleReferences();
   const selected = state.selected;
   if (!items.some(item => item.id === selected)) state.selected = items[0]?.id;
@@ -4557,6 +4605,10 @@ document.addEventListener('keydown', event => {
     const item = visibleReferences()[0];
     const file = item && preferredPdf(item);
     if (file) startPdf(file.id);
+    else if (unifiedSearch()) {
+      const first = root.querySelector('[data-desktop="open-pdf-hit"]');
+      if (first) researchFlow.controls('open-pdf-hit', first).catch(reportError);
+    }
   }
 });
 let resizeTimer;
