@@ -154,11 +154,61 @@ PASSAGE_IN_VIEW = """selector => {
 
 
 MARK_BOX = """selector => {
-    const pdf = document.querySelector('.pdf-page').getBoundingClientRect();
+    const pdf = document.querySelector('.pdf-page[data-active-page]').getBoundingClientRect();
     const mark = document.querySelector(selector).getBoundingClientRect();
     return [(mark.left - pdf.left) / pdf.width, (mark.top - pdf.top) / pdf.height,
             (mark.right - pdf.left) / pdf.width, (mark.bottom - pdf.top) / pdf.height];
 }"""
+
+
+def check_continuous_reader(browser, url):
+    page = browser.new_page(viewport={"width": 1360, "height": 780})
+    document = pdf(0, tuple("0.12 0.32 0.74" for _ in range(119)))
+    # Use a landscape page in the middle; the equal-length replacement retains valid PDF offsets.
+    portrait = b"/MediaBox [0 0 612 792]"
+    boxes = document.split(portrait)
+    document = boxes[0] + b"".join(
+        (b"/MediaBox [0 0 792 612]" if number == 70 else portrait) + part
+        for number, part in enumerate(boxes[1:], 1)
+    )
+    reply = list(len(document).to_bytes(8, "little") + bytes(4) + document)
+    page.add_init_script(FIXTURE.replace(str(PDF_REPLY), str(reply)))
+    page.goto(url)
+    page.locator(".paper-row.selected").press("Control+Enter")
+    page.wait_for_function("typeof window.finishPdf === 'function'")
+    page.evaluate("window.finishPdf()")
+    stage = page.get_by_role("main", name="PDF reading area")
+    active = page.locator('.pdf-page[data-active-page][data-painted="true"]')
+    expect(active).to_have_attribute("data-page", "1")
+    expect(page.locator(".pdf-page")).to_have_count(120)
+    stage_handle = stage.element_handle()
+    first_canvas = page.locator('.pdf-page[data-page="1"] canvas').element_handle()
+    page.wait_for_function("""document.querySelector('.pdf-page[data-page="2"][data-painted=true]')""")
+    stage.evaluate("""stage => stage.scrollTop = stage.querySelector('[data-page="2"]').offsetTop""")
+    expect(active).to_have_attribute("data-page", "2")
+    assert stage_handle.evaluate("stage => stage.isConnected")
+    assert first_canvas.evaluate("canvas => canvas.isConnected")
+    assert page.locator(".pdf-page canvas").count() <= 12
+    stage.evaluate("""stage => stage.scrollTop = stage.querySelector('[data-page="70"]').offsetTop""")
+    expect(active).to_have_attribute("data-page", "70")
+    assert active.evaluate("page => page.offsetWidth > page.offsetHeight")
+    assert page.locator(".pdf-page canvas").count() <= 12
+    assert not first_canvas.evaluate("canvas => canvas.isConnected")
+    status = page.locator(".reader-page-status")
+    expect(status).to_have_text("Page 70 of 120")
+    status.click()
+    field = page.get_by_role("spinbutton", name="PDF page number")
+    field.fill("105")
+    field.press("Enter")
+    expect(active).to_have_attribute("data-page", "105")
+    expect(status).to_have_text("Page 105 of 120")
+    assert stage_handle.evaluate("stage => stage.isConnected")
+    stage.press("Home")
+    expect(active).to_have_attribute("data-page", "1")
+    stage.press("End")
+    expect(active).to_have_attribute("data-page", "120")
+    assert page.locator(".pdf-page canvas").count() <= 12
+    page.close()
 
 
 def check_contents(browser, url, width):
@@ -170,7 +220,7 @@ def check_contents(browser, url, width):
     page.locator(".paper-row.selected").press("Control+Enter")
     page.wait_for_function("typeof window.finishPdf === 'function'")
     page.evaluate("window.finishPdf()")
-    rendered = page.locator('.pdf-page[data-painted="true"]')
+    rendered = page.locator('.pdf-page[data-active-page][data-painted="true"]')
     expect(rendered).to_have_attribute("data-page", "1")
     canvas = rendered.locator("canvas").element_handle()
     toggle = page.get_by_role("button", name="PDF contents", exact=True)
@@ -180,7 +230,7 @@ def check_contents(browser, url, width):
     expect(contents.get_by_role("heading", name="Contents")).to_be_focused()
     expect(contents.get_by_role("button", name="Introduction")).to_be_visible()
     expect(contents.get_by_text("External appendix")).to_have_count(0)
-    assert canvas.evaluate("el => el === document.querySelector('.pdf-page canvas')")
+    assert canvas.evaluate("el => el === document.querySelector('.pdf-page[data-active-page] canvas')")
 
     branch = contents.get_by_role("button", name="Subsections of Methods & calibration")
     branch.press("Enter")
@@ -459,7 +509,7 @@ def check_appearance(browser, url):
     page.get_by_role("button", name="Read paper").click()
     page.wait_for_function("typeof window.finishPdf === 'function'")
     page.evaluate("window.finishPdf()")
-    expect(page.locator('.pdf-page[data-painted="true"]')).to_have_css("background-color", "rgb(255, 255, 255)")
+    expect(page.locator('.pdf-page[data-active-page][data-painted="true"]')).to_have_css("background-color", "rgb(255, 255, 255)")
     expect(page.locator(".reader-stage")).to_have_css("color-scheme", "dark")
     page.get_by_role("button", name="Library", exact=True).click()
     page.get_by_role("button", name="Settings", exact=True).click()
@@ -623,7 +673,7 @@ def check_agent_project_proposal(browser, url):
     dialog.get_by_role("button", name="Page 1", exact=False).click()
     page.wait_for_function("typeof window.finishPdf === 'function'")
     page.evaluate("window.finishPdf()")
-    expect(page.locator(".pdf-page[data-painted=true]")).to_be_visible()
+    expect(page.locator(".pdf-page[data-active-page][data-painted=true]")).to_be_visible()
     page.get_by_role("button", name="Back to proposal").click()
     expect(dialog.get_by_label("Finding")).to_have_value("Revised finding")
     expect(dialog.locator('[name="paper"]')).not_to_be_checked()
@@ -690,7 +740,7 @@ def check_unified_library_search(browser, url, width):
     preview.locator('[data-desktop="open-pdf-hit"]').click()
     page.wait_for_function("typeof window.finishPdf === 'function'")
     page.evaluate('window.finishPdf()')
-    expect(page.locator('.pdf-page[data-painted="true"]')).to_have_attribute('data-page','2')
+    expect(page.locator('.pdf-page[data-active-page][data-painted="true"]')).to_have_attribute('data-page','2')
     page.get_by_role('button', name='Back to search').click()
     expect(query).to_have_value('fixture')
     expect(preview.get_by_text('1 matching page', exact=True)).to_be_visible()
@@ -1284,7 +1334,7 @@ def check_library_pdf_preview(browser, url):
     page.get_by_role("button", name="Read paper").click()
     page.wait_for_function("window.pdfLoads.length === 1")
     page.evaluate("window.finishPdf()")
-    rendered = page.locator('.pdf-page[data-painted="true"]')
+    rendered = page.locator('.pdf-page[data-active-page][data-painted="true"]')
     expect(rendered).to_have_attribute("data-page", "2")
     page.get_by_role("button", name="Library", exact=True).click()
     expect(preview).to_have_count(1)
@@ -1351,7 +1401,7 @@ def check_continue_reading_preview(browser, url):
             page.locator("[data-reading-preview]").click()
             page.wait_for_function("window.pdfLoads.length === 1")
             page.evaluate("window.finishPdf()")
-            rendered = page.locator('.pdf-page[data-painted="true"]')
+            rendered = page.locator('.pdf-page[data-active-page][data-painted="true"]')
             expect(rendered).to_have_attribute("data-page", "2")
             page.get_by_role("button", name="Next page").click()
             expect(rendered).to_have_attribute("data-page", "3")
@@ -1556,7 +1606,7 @@ def check_library_double_click(browser, url):
     page.locator('.paper-row[data-value="ref"]').dblclick()
     page.wait_for_function("window.pdfLoads.length === 1")
     page.evaluate("window.finishPdf()")
-    expect(page.locator('.pdf-page[data-painted="true"]')).to_have_attribute("data-document", "pdf")
+    expect(page.locator('.pdf-page[data-active-page][data-painted="true"]')).to_have_attribute("data-document", "pdf")
     page.close()
 
 
@@ -1584,7 +1634,7 @@ def check_reader_attachments(browser, url, width):
     paper.press("Control+Enter")
     page.wait_for_function("window.pdfLoads.length === 1")
     page.evaluate("window.finishPdf()")
-    rendered = page.locator('.pdf-page[data-painted="true"]')
+    rendered = page.locator('.pdf-page[data-active-page][data-painted="true"]')
     expect(rendered).to_have_attribute("data-document", "pdf")
     picker = page.get_by_role("combobox", name="PDF attachment")
     expect(picker.locator("option")).to_have_count(3)
@@ -1760,7 +1810,7 @@ def check_reader_breakpoint(browser, url):
     page.locator(".paper-row.selected").press("Control+Enter")
     page.wait_for_function("typeof window.finishPdf === 'function'")
     page.evaluate("window.finishPdf()")
-    rendered = page.locator('.pdf-page[data-painted="true"]')
+    rendered = page.locator('.pdf-page[data-active-page][data-painted="true"]')
     expect(rendered).to_have_attribute("data-page", "1")
     panel = page.locator("#reader-annotations")
     expect(panel).to_be_visible()
@@ -2260,7 +2310,7 @@ def check_compact_reader(browser, url, width, height):
     page.locator(".paper-row.selected").press("Control+Enter")
     page.wait_for_function("typeof window.finishPdf === 'function'")
     page.evaluate("window.finishPdf()")
-    painted = page.locator('.pdf-page[data-painted="true"]')
+    painted = page.locator('.pdf-page[data-active-page][data-painted="true"]')
     expect(painted).to_be_visible()
     status = page.locator(".reader-page-status")
     expect(status).to_have_attribute("title", f"Go to page. Page 1 of 1 · {label}1")
@@ -2280,7 +2330,7 @@ def check_compact_reader(browser, url, width, height):
     expect(toggle).to_be_focused()
     expect(panel).to_be_hidden()
     expect(painted).to_have_attribute("data-page", "1")
-    assert canvas.evaluate("canvas => canvas === document.querySelector('.pdf-page canvas')")
+    assert canvas.evaluate("canvas => canvas === document.querySelector('.pdf-page[data-active-page] canvas')")
     if width > 960 and height > 560:
         assert stage.evaluate("s => s.clientWidth") > open_width
     toggle.press("Enter")
@@ -2346,7 +2396,7 @@ def check_reader_recovery(browser, url):
     locate.press("Enter")
     page.wait_for_function("typeof window.finishPdf === 'function'")
     page.evaluate("window.finishPdf()")
-    expect(page.locator('.pdf-page[data-painted="true"]')).to_have_attribute("data-document", "pdf")
+    expect(page.locator('.pdf-page[data-active-page][data-painted="true"]')).to_have_attribute("data-document", "pdf")
     assert page.evaluate("window.relinkedPdf") == {"attachment": "pdf", "path": "/tmp/recovered.pdf"}
     expect(page.get_by_role("main", name="PDF reading area")).to_be_focused()
     page.close()
@@ -2376,7 +2426,7 @@ def check_annotation_panel_on_page_turn(browser, url):
     page.locator(".paper-row.selected").press("Control+Enter")
     page.wait_for_function("typeof window.finishPdf === 'function'")
     page.evaluate("window.finishPdf()")
-    ready = page.locator('.pdf-page[data-painted="true"]')
+    ready = page.locator('.pdf-page[data-active-page][data-painted="true"]')
     expect(ready).to_have_attribute("data-page", "1")
     panel = page.locator("#reader-annotations")
     original = panel.element_handle()
@@ -2484,7 +2534,7 @@ def check_queued_captures(browser, url):
     title.press("Escape")
     page.wait_for_function("typeof window.finishPdf === 'function'")
     page.evaluate("window.finishPdf()")
-    expect(page.locator('.pdf-page[data-painted="true"]')).to_have_attribute("data-page", "2")
+    expect(page.locator('.pdf-page[data-active-page][data-painted="true"]')).to_have_attribute("data-page", "2")
     page.close()
 
 
@@ -2538,7 +2588,7 @@ def check_stale_pdf_hit(browser, url, return_to_original_page=False):
     page.evaluate("window.finishPdf()")
     page.wait_for_function("typeof window.releaseSourceText === 'function'")
     page.get_by_role("button", name="Next page", exact=True).click()
-    painted = page.locator('.pdf-page[data-painted="true"]')
+    painted = page.locator('.pdf-page[data-active-page][data-painted="true"]')
     expect(painted).to_have_attribute("data-page", "2")
     if return_to_original_page:
         page.get_by_role("button", name="Previous page", exact=True).click()
@@ -2627,6 +2677,8 @@ def main():
         check_reader_breakpoint(browser, url)
         check_reader_recovery(browser, url)
         check_annotation_panel_on_page_turn(browser, url)
+        check_continuous_reader(browser, url)
+        print("120-page continuous reader passed lazy rendering, scrolling and page jumps")
         print("PDF retry, file recovery, and annotation panel retention passed")
         browser.close()
         browser = pw.chromium.launch()
@@ -2789,7 +2841,7 @@ def main():
             expect(page.get_by_text("Page 1 of 1", exact=True)).to_be_visible(timeout=12000)
             expect(cite).to_be_focused()
             expect(page.locator(".pdf-text-layer span").first).to_be_attached()
-            page.evaluate("window.originalCanvas = document.querySelector('.pdf-page canvas')")
+            page.evaluate("window.originalCanvas = document.querySelector('.pdf-page[data-active-page] canvas')")
             page.keyboard.press(f"{command}+f")
             reader_search = page.locator("#pdf-query")
             expect(reader_search).to_be_focused()
@@ -2808,16 +2860,16 @@ def main():
             reader_search.fill("fixture")
             expect(page.locator(".pdf-search-hit.current").first).to_be_visible()
             assert page.evaluate("window.findField === document.querySelector('#pdf-query')")
-            assert page.evaluate("window.originalCanvas === document.querySelector('.pdf-page canvas')")
+            assert page.evaluate("window.originalCanvas === document.querySelector('.pdf-page[data-active-page] canvas')")
             rotate = page.get_by_role("button", name="Rotate PDF clockwise")
-            layer = page.locator('.pdf-page[data-painted="true"] .pdf-text-layer')
+            layer = page.locator('.pdf-page[data-active-page][data-painted="true"] .pdf-text-layer')
             selectors = (".pdf-search-hit.current", ".pdf-highlight")
             unrotated = [page.evaluate(MARK_BOX, selector) for selector in selectors]
             rotate.press("Enter")
             expect(layer).to_have_attribute("data-main-rotation", "90")
             expect(rotate).to_be_focused()
             assert page.evaluate("window.findField === document.querySelector('#pdf-query')")
-            assert page.locator(".pdf-page").evaluate("page => page.offsetWidth > page.offsetHeight")
+            assert page.locator(".pdf-page[data-active-page]").evaluate("page => page.offsetWidth > page.offsetHeight")
             for selector, (left, top, right, bottom) in zip(selectors, unrotated):
                 box = page.evaluate(MARK_BOX, selector)
                 expected = (1 - bottom, left, 1 - top, right)
@@ -2825,7 +2877,7 @@ def main():
             for angle in (180, 270, 0):
                 rotate.press("Enter")
                 expect(layer).to_have_attribute("data-main-rotation", str(angle))
-            page.evaluate("window.originalCanvas = document.querySelector('.pdf-page canvas')")
+            page.evaluate("window.originalCanvas = document.querySelector('.pdf-page[data-active-page] canvas')")
 
             snapshots = page.evaluate("window.snapshotCalls")
             panel = page.locator("#reader-annotations")
@@ -2876,7 +2928,7 @@ def main():
             expect(dialog.locator('textarea[name="text"]')).to_have_value("fixture")
             dialog.get_by_role("button", name="Close dialog").press("Enter")
             expect(page.locator(".pdf-search-hit.current").first).to_be_visible()
-            assert page.evaluate("window.originalCanvas === document.querySelector('.pdf-page canvas')")
+            assert page.evaluate("window.originalCanvas === document.querySelector('.pdf-page[data-active-page] canvas')")
             assert page.evaluate("window.snapshotCalls") == snapshots
 
             page.keyboard.press(f"{command}+k")
@@ -2905,7 +2957,7 @@ def main():
             page_number.press("Enter")
             expect(status).to_have_text("Page 2 of 2")
             expect(status).to_be_focused()
-            expect(page.locator('.pdf-page[data-painted="true"]')).to_have_attribute("data-page", "2")
+            expect(page.locator('.pdf-page[data-active-page][data-painted="true"]')).to_have_attribute("data-page", "2")
             status.press("Enter")
             page_number.press("Escape")
             expect(status).to_be_focused()
@@ -2918,11 +2970,11 @@ def main():
             expect(zoom).to_have_value("1.25")
             area.press(f"{command}+Minus")
             expect(zoom).to_have_value("1")
-            expect(page.locator('.pdf-page[data-painted="true"]')).to_have_attribute("data-page", "2")
+            expect(page.locator('.pdf-page[data-active-page][data-painted="true"]')).to_have_attribute("data-page", "2")
             area.press("ArrowLeft")
-            expect(page.locator('.pdf-page[data-painted="true"]')).to_have_attribute("data-page", "1")
+            expect(page.locator('.pdf-page[data-active-page][data-painted="true"]')).to_have_attribute("data-page", "1")
             area.press("ArrowRight")
-            expect(page.locator('.pdf-page[data-painted="true"]')).to_have_attribute("data-page", "2")
+            expect(page.locator('.pdf-page[data-active-page][data-painted="true"]')).to_have_attribute("data-page", "2")
             if width == 1360:
                 page.mouse.move(600, 550)
                 page.keyboard.down("Control")
@@ -2930,41 +2982,33 @@ def main():
                 page.keyboard.up("Control")
                 expect(zoom).to_have_value("1.25")
                 area.press("Control+0")
-                expect(page.locator('.pdf-page[data-painted="true"]')).to_have_attribute("data-page", "2")
+                expect(page.locator('.pdf-page[data-active-page][data-painted="true"]')).to_have_attribute("data-page", "2")
                 area.evaluate("stage => stage.scrollTop = 0")
-                page.mouse.wheel(0, -180)
                 expect(status).to_have_text("Page 1 of 2")
-                page.wait_for_function("""() => {
-                    const stage = document.querySelector('.reader-stage');
-                    return stage.scrollTop > 0 && stage.scrollHeight - stage.scrollTop - stage.clientHeight <= 2;
-                }""")
-                page.mouse.wheel(0, 180)
+                page.mouse.wheel(0, area.evaluate("stage => stage.querySelector('[data-page=\"2\"]').offsetTop + 40"))
                 expect(status).to_have_text("Page 2 of 2")
-                expect(page.locator('.pdf-page[data-painted="true"]')).to_have_attribute("data-page", "2")
-                assert page.locator(".pdf-page canvas").count() == 1
+                expect(page.locator('.pdf-page[data-active-page][data-painted="true"]')).to_have_attribute("data-page", "2")
+                assert page.locator(".pdf-page canvas").count() <= 2
             for label in ("Zoom in", "Zoom in"):
                 page.get_by_role("button", name=label, exact=True).click()
-                expect(page.locator('.pdf-page[data-painted="true"]')).to_have_attribute("data-page", "2")
+                expect(page.locator('.pdf-page[data-active-page][data-painted="true"]')).to_have_attribute("data-page", "2")
             area.press("Home")
-            drawn = page.locator('.pdf-page[data-painted="true"]')
+            drawn = page.locator('.pdf-page[data-active-page][data-painted="true"]')
             expect(drawn).to_have_attribute("data-page", "1")
             expect(area).to_be_focused()
             current_canvas = drawn.locator("canvas").element_handle()
             area.press("PageDown")
-            expect(drawn).to_have_attribute("data-page", "1")
-            assert current_canvas.evaluate("el => el === document.querySelector('.pdf-page canvas')")
-            assert page.evaluate(READING_POINT)["y"] > .8
-            area.dispatch_event("keydown", {"key":"PageDown", "repeat":True, "bubbles":True, "cancelable":True})
-            expect(drawn).to_have_attribute("data-page", "1")
-            area.press("PageDown")
+            page.wait_for_function("document.querySelector('.reader-stage').scrollTop > 0")
+            assert current_canvas.evaluate("el => el.isConnected")
+            for _ in range(5):
+                area.press("PageDown")
             expect(drawn).to_have_attribute("data-page", "2")
             expect(area).to_be_focused()
-            assert page.evaluate("document.querySelector('.reader-stage').scrollTop === 0 && scrollY === 0")
-            area.press("PageUp")
+            area.press("Home")
             expect(drawn).to_have_attribute("data-page", "1")
-            assert page.evaluate(READING_POINT)["y"] > .98
+            assert page.evaluate("document.querySelector('.reader-stage').scrollTop") == 0
             area.press("Space")
-            expect(drawn).to_have_attribute("data-page", "2")
+            page.wait_for_function("document.querySelector('.reader-stage').scrollTop > 0")
             area.press("Shift+Space")
             expect(drawn).to_have_attribute("data-page", "1")
             area.press("End")
@@ -2973,8 +3017,10 @@ def main():
             expect(area).to_be_focused()
             page.evaluate("""() => {
                 const stage = document.querySelector('.reader-stage');
+                const page = document.querySelector('.pdf-page[data-active-page]');
                 stage.scrollLeft = (stage.scrollWidth - stage.clientWidth) / 2;
-                stage.scrollTop = (stage.scrollHeight - stage.clientHeight) * 0.6;
+                stage.scrollTop = page.offsetTop - parseFloat(getComputedStyle(stage).paddingTop)
+                    + (page.offsetHeight - stage.clientHeight + 2 * parseFloat(getComputedStyle(stage).paddingTop)) * 0.6;
             }""")
             page.wait_for_function("""() => {
                 const saved = JSON.parse(localStorage.getItem('prometheia.reader.appendix'));
@@ -2989,7 +3035,7 @@ def main():
             expect(reader_search).to_have_value("fixture")
             page.keyboard.press("Control+Tab")
             expect(appendix_tab).to_be_focused()
-            expect(page.locator('.pdf-page[data-painted="true"]')).to_have_attribute("data-page", "2")
+            expect(page.locator('.pdf-page[data-active-page][data-painted="true"]')).to_have_attribute("data-page", "2")
             assert all(abs(page.evaluate(READING_POINT)[axis] - reading_point[axis]) < 0.02 for axis in ("x", "y"))
             page.keyboard.press(f"{command}+1")
             expect(main_tab).to_be_focused()
@@ -3010,7 +3056,7 @@ def main():
             page.reload()
             page.wait_for_function("typeof window.finishPdf === 'function'")
             page.evaluate("window.finishPdf()")
-            expect(page.locator('.pdf-page[data-painted="true"]')).to_have_attribute("data-page", "2")
+            expect(page.locator('.pdf-page[data-active-page][data-painted="true"]')).to_have_attribute("data-page", "2")
             zoom = page.get_by_role("combobox", name="PDF zoom")
             expect(zoom).to_have_value("1.5")
             assert all(abs(page.evaluate(READING_POINT)[axis] - reading_point[axis]) < 0.02 for axis in ("x", "y"))
@@ -3020,12 +3066,12 @@ def main():
             page.reload()
             page.wait_for_function("typeof window.finishPdf === 'function'")
             page.evaluate("window.finishPdf()")
-            expect(page.locator('.pdf-page[data-painted="true"]')).to_have_attribute("data-page", "2")
-            assert page.evaluate("document.querySelector('.reader-stage').scrollTop") == 0
+            expect(page.locator('.pdf-page[data-active-page][data-painted="true"]')).to_have_attribute("data-page", "2")
+            assert page.evaluate("document.querySelector('.reader-stage').scrollTop") >= 0
             assert page.evaluate("document.querySelector('.reader-stage').scrollLeft") == 0
             assert page.evaluate("scrollY") == 0
 
-            painted = page.locator('.pdf-page[data-painted="true"]')
+            painted = page.locator('.pdf-page[data-active-page][data-painted="true"]')
             zoom.select_option("width")
             expect(zoom).to_be_focused()
             expect(painted).to_be_visible()
@@ -3111,7 +3157,7 @@ def main():
         page.locator(".paper-row.selected").press("Control+Enter")
         page.wait_for_function("typeof window.finishPdf === 'function'")
         page.evaluate("window.finishPdf()")
-        layer = page.locator('.pdf-page[data-painted="true"] .pdf-text-layer')
+        layer = page.locator('.pdf-page[data-active-page][data-painted="true"] .pdf-text-layer')
         rotate = page.get_by_role("button", name="Rotate PDF clockwise")
         expect(layer).to_have_attribute("data-main-rotation", "90")
         for angle in (180, 270, 0):

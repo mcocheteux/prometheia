@@ -912,7 +912,7 @@ export function createResearchFlow({ state, dialog, form, root, render, openDial
         break;
       case 'clip-region':
         state.reader.clipRegion = !state.reader.clipRegion;
-        root.querySelector('.pdf-page')?.classList.toggle('region-selectable', state.reader.clipRegion);
+        for (const page of root.querySelectorAll('.pdf-page[data-painted=true]')) page.classList.toggle('region-selectable', state.reader.clipRegion);
         target.setAttribute('aria-pressed', String(state.reader.clipRegion));
         break;
       case 'open-pdf-hit': {
@@ -1085,13 +1085,13 @@ export function createResearchFlow({ state, dialog, form, root, render, openDial
     drag = undefined;
     if (!state.reader) return;
     state.reader.clipRegion = false;
-    root.querySelector('.pdf-page')?.classList.remove('region-selectable');
+    for (const page of root.querySelectorAll('.pdf-page.region-selectable')) page.classList.remove('region-selectable');
     root.querySelector('[data-desktop="clip-region"]')?.setAttribute('aria-pressed', 'false');
   }
 
   root.addEventListener('pointerdown', event => {
     const page = event.target.closest('.pdf-page');
-    if (!page || !state.reader?.clipRegion || event.button) return;
+    if (page?.dataset.painted !== 'true' || !state.reader?.clipRegion || event.button) return;
     event.preventDefault();
     const box = document.createElement('span');
     box.className = 'clip-selection';

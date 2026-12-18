@@ -304,12 +304,9 @@ export function pdfLinkDestination(container, id) {
   return rendered.get(container)?.links.get(id);
 }
 
-export async function paintPdf(container, pdf, number, { zoom, fit, rotation }, annotations) {
-  const page = await pdf.getPage(number);
-  if (!container.isConnected) return;
+function pageViewport(page, stage, { zoom, fit, rotation }) {
   const angle = (page.rotate + rotation) % 360;
   const natural = page.getViewport({ scale: 1, rotation: angle });
-  const stage = container.parentElement;
   const baseWidth = Math.min(780, Math.max(220, stage.clientWidth - 50));
   let scale = zoom * baseWidth / natural.width;
   if (fit) {
@@ -321,7 +318,19 @@ export async function paintPdf(container, pdf, number, { zoom, fit, rotation }, 
       scale = Math.min(scale, Math.max(1, height) / natural.height);
     }
   }
-  const viewport = page.getViewport({ scale, rotation: angle });
+  return { viewport: page.getViewport({ scale, rotation: angle }), baseWidth, angle };
+}
+
+export async function measurePdfPage(pdf, number, stage, options) {
+  const page = await pdf.getPage(number);
+  const { viewport } = pageViewport(page, stage, options);
+  return { width: viewport.width, height: viewport.height };
+}
+
+export async function paintPdf(container, pdf, number, options, annotations) {
+  const page = await pdf.getPage(number);
+  if (!container.isConnected) return;
+  const { viewport, baseWidth, angle } = pageViewport(page, container.parentElement, options);
   // Leave very large pages at their requested display size while bounding the bitmap.
   const density = Math.min(2, window.devicePixelRatio || 1, 8192 / Math.max(viewport.width, viewport.height),
     Math.sqrt(12_000_000 / (viewport.width * viewport.height)));
@@ -411,7 +420,7 @@ export function updatePdfMarks(container, matches, currentMatch, passage, reveal
     } else if (page.passageMarks.length) {
       revealBounds(stage, page.passageMarks[0].getBoundingClientRect());
     } else {
-      stage.scrollTo(0, 0);
+      stage.scrollTop += container.getBoundingClientRect().top - stage.getBoundingClientRect().top;
     }
     return true;
   }
