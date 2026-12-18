@@ -57,9 +57,10 @@ impl Serialize for DesktopCatalog {
             }
         }
 
-        let mut object = serializer.serialize_map(Some(7))?;
+        let mut object = serializer.serialize_map(Some(8))?;
         object.serialize_entry("noteBodiesDeferred", &true)?;
         object.serialize_entry("latestAgentNote", &snapshot.latest_agent_note)?;
+        object.serialize_entry("latestAgentPdfDownload", &snapshot.latest_agent_pdf_download)?;
         object.serialize_entry("collections", &snapshot.collections)?;
         object.serialize_entry("fieldValues", &fields.values)?;
         object.serialize_entry("authorLists", &authors.values)?;
@@ -211,6 +212,7 @@ mod tests {
             ],
             collections: vec![],
             latest_agent_note: None,
+            latest_agent_pdf_download: None,
         });
         let wire = serde_json::to_value(catalog).unwrap();
         assert_eq!(wire["fieldValues"], json!(["2025-01-30 January 2025"]));

@@ -228,11 +228,8 @@ pub fn execute(library: Library, action: ResearchAction) -> Result<Value> {
         }
         DownloadArxivPdf { reference } => {
             let fields = library.reference_fields(&reference)?;
-            let id = crate::arxiv::resolve(&fields).map_err(Error::Invalid)?;
-            let file = download_pdf(&format!("https://arxiv.org/pdf/{id}"))?;
-            let path = file.path.with_file_name(format!("arXiv {}.pdf", id.replace('/', "-")));
-            fs::rename(&file.path, &path)?;
-            Ok(json!(library.attach_pdf(&reference, &path)?))
+            let file = download_arxiv_pdf(&fields)?;
+            Ok(json!(library.attach_pdf(&reference, &file.path)?))
         }
         PendingIndex { retry } => Ok(json!(library.pdf_index_queue(retry)?)),
         PdfIndexStatus { collection } => Ok(json!(library.pdf_index_status(collection.as_deref())?)),
@@ -297,13 +294,22 @@ fn export_project(
     Ok(json!({ "directory": folder.keep(), "figures": figures.len() }))
 }
 
-struct DownloadedPdf {
+pub(crate) struct DownloadedPdf {
     _directory: tempfile::TempDir,
-    path: std::path::PathBuf,
+    pub(crate) path: std::path::PathBuf,
 }
 
 const PDF_DOWNLOAD_RECOVERY: &str =
     "The linked PDF is unavailable to Prometheia. Download it in your browser and choose the local PDF.";
+
+pub(crate) fn download_arxiv_pdf(fields: &std::collections::BTreeMap<String, String>) -> Result<DownloadedPdf> {
+    let id = crate::arxiv::resolve(fields).map_err(Error::Invalid)?;
+    let mut file = download_pdf(&format!("https://arxiv.org/pdf/{id}"))?;
+    let path = file.path.with_file_name(format!("arXiv {}.pdf", id.replace('/', "-")));
+    fs::rename(&file.path, &path)?;
+    file.path = path;
+    Ok(file)
+}
 
 fn download_pdf(url: &str) -> Result<DownloadedPdf> {
     let invalid = |message: &str| Error::Invalid(message.to_string());

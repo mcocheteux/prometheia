@@ -151,6 +151,9 @@ The server runs through standard input/output with no listening port. Access sta
 
 In the development build, **Allow note creation** lets agents call `create_note` to add a plain-text note to a paper in a shared collection. This switch starts off. Agents can add notes, and editing or deleting existing records stays in the app. New notes appear under **Notes** on the paper when you return to Prometheia, labeled **Added by an agent**. Sync carries the note to your other devices as part of the library, and access settings stay on the device where you grant them. Turn the switch off and save to revoke note creation on the next request.
 
+Enable **Allow arXiv PDF downloads** to let an agent call `download_arxiv_pdfs` at your request. The tool accepts up to five shared paper IDs, finds public arXiv copies using recorded arXiv identifiers or DOI metadata, skips existing local PDFs, and attaches successful downloads. It returns attachment IDs for immediate page retrieval and a status for each paper. The permission starts off and applies only to shared collections. Downloaded PDFs are included in normal library sync and backup.
+
+
 On a normal Linux installation, the generated CLI commands look like this:
 
 ```sh

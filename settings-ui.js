@@ -37,7 +37,7 @@ export function agentAccessSummary(access, collectionCount) {
   const count = access.collectionIds.size ?? access.collectionIds.length;
   const selected = `${count} of ${collectionCount} ${collectionCount === 1 ? 'collection' : 'collections'} selected`;
   const permissions = !access.enabled || !count ? 'Access off'
-    : [access.allowNoteCreation ? 'Read and create notes' : 'Read access', access.allowProjectProposals && 'Propose projects']
+    : [access.allowNoteCreation ? 'Read and create notes' : 'Read access', access.allowProjectProposals && 'Propose projects', access.allowPdfDownloads && 'Download PDFs']
       .filter(Boolean).join(', ');
   return `${selected} · ${permissions}`;
 }
@@ -46,6 +46,7 @@ export function agentSavedStatus(access, draft) {
   const saved = new Set(access.collectionIds);
   const changed = access.enabled !== draft.enabled || Boolean(access.allowNoteCreation) !== draft.allowNoteCreation
     || Boolean(access.allowProjectProposals) !== Boolean(draft.allowProjectProposals)
+    || Boolean(access.allowPdfDownloads) !== Boolean(draft.allowPdfDownloads)
     || saved.size !== draft.collectionIds.size || [...saved].some(id => !draft.collectionIds.has(id));
   return changed ? 'Save access to apply your changes.'
     : access.enabled && saved.size ? 'Saved access applies on the next MCP request.' : 'Saved access is off.';
@@ -61,6 +62,8 @@ export function agentForm(header, draft, collections, setup, client) {
           'Agents can add new notes to shared papers.', draft.allowNoteCreation, !draft.enabled)}
         ${settingsSwitch('agent_projects', 'Allow project proposals',
           'Review proposed projects, folders, searches, and evidence in Projects.', draft.allowProjectProposals, !draft.enabled)}
+        ${settingsSwitch('agent_pdfs', 'Allow arXiv PDF downloads',
+          'Agents can download public arXiv copies for shared papers using their DOI or arXiv identifier.', draft.allowPdfDownloads, !draft.enabled)}
       </div>
       <details class="mcp-setup">
         <summary>Client setup</summary>

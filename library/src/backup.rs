@@ -11,6 +11,8 @@ const DATABASE: &str = "library.sqlite";
 const MANIFEST: &str = "backup.json";
 const DEVICE_TABLES: &[&str] = &[
     "agent_project_proposals",
+    "agent_pdf_activity",
+    "agent_pdf_permission",
     "agent_project_permission",
     "agent_note_permission",
     "agent_collections",
