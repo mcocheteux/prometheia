@@ -17,6 +17,7 @@ import { citationMapGroups, mountGroupMap, researchGroupResults, researchGroupsF
 import { linkedBibliography } from './linked-bibtex.js';
 import { citationStyles, cslJsonBibliography, cslRecord } from './csl.js';
 import { sanitizeBibliographyMarkup } from './citation-markup.js';
+import { continuousReader } from './continuous-reader.js';
 import { citationKey, citationMetadata, isBibliographyReference, writingCitation } from './citation-keys.js';
 import { createResearchFlow, researchCommands, researchDialogs } from './research-flow.js';
 import { doiKey, duplicatePairs, duplicatesView, mergeLibrary, pdfResults, pdfSearchPreview, projectsView } from './research-ui.js';
@@ -39,7 +40,7 @@ const automaticCitationsEnabled = () => localStorage.getItem(citationAutoPrefere
 const citationRefreshAge = 7 * 24 * 60 * 60; // seconds
 const activeTabSelector = '[data-desktop="activate-tab"][aria-pressed="true"]';
 let readerUse = 0;
-let readerWheel;
+let readerSurface;
 let readerScrollTimer;
 let dialogOpener;
 let catalogRevision = 0;
@@ -701,11 +702,12 @@ function render(focus, { preservePosition = true, revealMatch = true } = {}) {
   contextual.close();
   const bookmark = rememberFocus(root);
   const reader = state.reader;
-  const prior = root.querySelector('.pdf-page');
+  const prior = activeReaderPage();
   const samePage = reader && prior?.dataset.document === reader.file.id && Number(prior.dataset.page) === reader.page;
   if (samePage && preservePosition && !reader.pendingSourceLink) rememberScroll(reader);
   const notesScroll = reader && prior?.dataset.document === reader.file.id ? root.querySelector('.reader-notes').scrollTop : 0;
-  if (prior) state.tabs.find(tab => tab.file.id === prior.dataset.document)?.engine?.cancelPaint(prior);
+  readerSurface?.controller.dispose();
+  readerSurface = null;
   const tabScroll = root.querySelector('.reader-tabs')?.scrollLeft || 0;
   const previousFolders = root.querySelector('.sidebar-folder-scroll');
   if (previousFolders?.clientHeight) folderScroll = previousFolders.scrollTop;
@@ -735,131 +737,170 @@ function render(focus, { preservePosition = true, revealMatch = true } = {}) {
     else if (active.left < bounds.left + inset) strip.scrollLeft -= bounds.left - active.left + inset;
   }
   if (!reader?.pdf || reader.error) return;
-  const target = root.querySelector('.pdf-page');
-  const stage = target.parentElement;
-  target.dataset.document = reader.file.id;
-  target.dataset.page = reader.page;
-  target.classList.toggle('region-selectable', Boolean(reader.clipRegion));
-  stage.addEventListener('wheel', turnAtPageEdge, { passive: false });
-  stage.addEventListener('scroll', scheduleReaderScrollSave, { passive: true });
   root.querySelector('.reader-notes').scrollTop = notesScroll;
-  paintReaderPage(reader, target, revealMatch);
+  mountReaderSurface(reader, revealMatch);
 }
 
-function paintReaderPage(reader, target, revealMatch = true) {
-  const stage = target.parentElement;
-  const { pdf, zoom, fit, rotation, pendingSourceLink: sourceLink } = reader;
-  reader.engine.paintPdf(target, pdf, reader.page, { zoom, fit, rotation }, pdfHighlights(reader))
-    .then(drawnZoom => {
-      if (!target.isConnected) return;
-      reader.drawnZoom = drawnZoom;
-      for (const [action, direction] of [['zoom-out', -1], ['zoom-in', 1]]) {
-        root.querySelector(`[data-desktop="${action}"]`).disabled = !adjacentReaderZoom(reader, direction);
-      }
-      target.dataset.painted = 'true';
-      if (!updateReaderMarks(reader, target, revealMatch)) {
-        restoreReaderScroll(reader, stage);
-        const anchor = reader.zoomAnchor;
-        if (anchor?.page === reader.page) {
-          const bounds = target.getBoundingClientRect();
-          stage.scrollLeft += bounds.left + bounds.width * anchor.x - anchor.clientX;
-          stage.scrollTop += bounds.top + bounds.height * anchor.y - anchor.clientY;
-          rememberScroll(reader);
-        }
-      }
-      updateHighlightMatchControl(reader, target);
-      reader.zoomAnchor = null;
-      if (reader.passage?.point) rememberScroll(reader);
-      if (sourceLink && sourceLink.page === Number(target.dataset.page)) {
-        rememberScroll(reader);
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          if (!target.isConnected || reader.pendingSourceLink !== sourceLink) return;
-          reader.pendingSourceLink = null;
-          void desktop.reportSourceLinkOpened(target.dataset.document, sourceLink.page).catch(() => {});
-        }));
-      }
-      if (reader.labels !== undefined) return;
-      // Let the canvas paint before querying optional printed page labels.
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        if (!target.isConnected || reader.pdf !== pdf) return;
-        void reader.engine.pageLabels(pdf).then(labels => {
-          if (reader.pdf !== pdf) return;
-          reader.labels = labels;
-          if (state.reader === reader) {
-            const status = root.querySelector('.reader-page-status');
-            const label = readerPageStatus(reader);
-            status.textContent = label;
-            status.title = `Go to page. ${label}`;
-            status.setAttribute('aria-label', status.title);
-          }
-        });
-      }));
-    })
-    .catch(error => { if (target.isConnected) target.textContent = `Cannot render this page: ${error.message}`; });
+function activeReaderPage() {
+  return readerSurface?.controller.active() || root.querySelector('.pdf-page[data-active-page]');
+}
+
+function mountReaderSurface(reader, revealMatch = true) {
+  readerSurface?.controller.dispose();
+  const stage = root.querySelector('#pdf-reading-area');
+  const { pdf, zoom, fit, rotation } = reader;
+  const options = { zoom, fit, rotation };
+  stage.toggleAttribute('data-fit', Boolean(fit));
+  const measure = number => reader.engine.measurePdfPage(pdf, number, stage, options);
+  const surface = { reader, stage, revealPage: reader.page, revealMatch };
+  const controller = continuousReader(stage, {
+    count: pdf.numPages, active: reader.page,
+    estimate: { width: 600, height: 800 }, measure,
+    paint: (target, number) => paintReaderPage(reader, surface, target, number),
+    cancel: target => reader.engine.cancelPaint(target),
+    onActive: number => {
+      if (readerSurface !== surface || reader.page === number) return;
+      reader.page = number;
+      reader.passage = null;
+      reader.jumpMatch = null;
+      reader.scroll = controller.position() || { x: 0, y: 0 };
+      updateReaderPageControls(reader, false);
+      updateReaderZoomControls(reader, activeReaderPage());
+      updateHighlightMatchControl(reader, activeReaderPage());
+      scheduleReaderScrollSave();
+    },
+  });
+  surface.controller = controller;
+  readerSurface = surface;
+  stage.addEventListener('wheel', readerZoomWheel, { passive: false });
+  stage.addEventListener('scroll', scheduleReaderScrollSave, { passive: true });
+  controller.scrollTo(reader.page, reader.scroll);
+  measure(reader.page).then(size => {
+    if (readerSurface === surface) controller.begin(size);
+  }).catch(() => {
+    if (readerSurface === surface) controller.begin({ width: 600, height: 800 });
+  });
+}
+
+async function paintReaderPage(reader, surface, target, number) {
+  const { pdf, zoom, fit, rotation } = reader;
+  target.dataset.document = reader.file.id;
+  target.classList.toggle('region-selectable', Boolean(reader.clipRegion));
+  const drawnZoom = await reader.engine.paintPdf(target, pdf, number, { zoom, fit, rotation }, pdfHighlights(reader));
+  if (!target.isConnected || readerSurface !== surface || reader.pdf !== pdf) return;
+  target.dataset.painted = 'true';
+  const active = reader.page === number;
+  const reveal = active && surface.revealPage === number;
+  target.dataset.drawnZoom = drawnZoom;
+  if (active) updateReaderZoomControls(reader, target);
+  updateReaderMarks(reader, target, reveal && surface.revealMatch);
+  if (reveal) {
+    revealReaderPage(reader, surface, target);
+  }
+  if (active) updateHighlightMatchControl(reader, target);
+  if (reader.labels === undefined && !reader.labelsLoading) {
+    reader.labelsLoading = true;
+    void reader.engine.pageLabels(pdf).then(labels => {
+      if (reader.pdf !== pdf) return;
+      reader.labels = labels;
+      reader.labelsLoading = false;
+      if (state.reader === reader) updateReaderPageControls(reader, false);
+    });
+  }
+}
+
+function updateReaderZoomControls(reader, target) {
+  reader.drawnZoom = target?.dataset.drawnZoom !== undefined ? Number(target.dataset.drawnZoom) : undefined;
+  for (const [action, direction] of [['zoom-out', -1], ['zoom-in', 1]]) {
+    root.querySelector(`[data-desktop="${action}"]`).disabled = !adjacentReaderZoom(reader, direction);
+  }
+}
+
+function revealReaderPage(reader, surface, target) {
+  surface.revealPage = null;
+  const stage = surface.stage;
+  if (reader.zoomAnchor?.page === reader.page) {
+    const anchor = reader.zoomAnchor;
+    const bounds = target.getBoundingClientRect();
+    stage.scrollLeft += bounds.left + bounds.width * anchor.x - anchor.clientX;
+    stage.scrollTop += bounds.top + bounds.height * anchor.y - anchor.clientY;
+  }
+  reader.zoomAnchor = null;
+  const sourceLink = reader.pendingSourceLink;
+  if (sourceLink && sourceLink.page === Number(target.dataset.page)) {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!target.isConnected || reader.pendingSourceLink !== sourceLink) return;
+      reader.pendingSourceLink = null;
+      void desktop.reportSourceLinkOpened(target.dataset.document, sourceLink.page).catch(() => {});
+    }));
+  }
+  rememberScroll(reader);
 }
 
 function repaintReaderPage(reader, { preservePosition = true, revealMatch = true } = {}) {
-  const previous = root.querySelector('.pdf-page[data-document]');
-  if (!previous || !reader?.pdf || reader.error) return;
+  if (!reader?.pdf || reader.error || readerSurface?.reader !== reader) return;
   if (preservePosition) rememberScroll(reader);
-  reader.engine.cancelPaint(previous);
-  const target = previous.cloneNode(false);
-  target.removeAttribute('style');
-  delete target.dataset.painted;
-  target.dataset.page = reader.page;
-  target.setAttribute('aria-label', `PDF page ${reader.page}`);
-  target.classList.toggle('region-selectable', Boolean(reader.clipRegion));
-  previous.replaceWith(target);
-  updateHighlightMatchControl(reader, target);
-  paintReaderPage(reader, target, revealMatch);
+  // Replace only the reader surface. The toolbar, notes and their focus remain stable.
+  const previous = readerSurface.stage;
+  const stage = previous.cloneNode(false);
+  const focused = document.activeElement === previous;
+  previous.replaceWith(stage);
+  mountReaderSurface(reader, revealMatch);
+  if (focused) stage.focus({ preventScroll: true });
 }
 
-function refreshReaderPage(reader, focus, revealMatch = true) {
+function updateReaderPageControls(reader, closeEditor = true) {
   const status = root.querySelector('.reader-page-status');
   const label = readerPageStatus(reader);
   status.textContent = label;
   status.title = `Go to page. ${label}`;
   status.setAttribute('aria-label', status.title);
   const editor = status.nextElementSibling;
-  editor.elements.page.defaultValue = reader.page;
-  closePageEditor(editor);
-  const previous = root.querySelector('[data-desktop="previous"]');
-  const next = root.querySelector('[data-desktop="next"]');
-  previous.disabled = reader.page <= 1;
-  next.disabled = reader.page >= reader.pdf.numPages;
+  if (closeEditor || editor.hidden) {
+    editor.elements.page.defaultValue = reader.page;
+    if (closeEditor) closePageEditor(editor);
+  }
+  root.querySelector('[data-desktop="previous"]').disabled = reader.page <= 1;
+  root.querySelector('[data-desktop="next"]').disabled = reader.page >= reader.pdf.numPages;
+}
+
+function refreshReaderPage(reader, focus, revealMatch = true) {
+  updateReaderPageControls(reader);
   root.querySelector('[data-desktop="clip-region"]').setAttribute('aria-pressed', 'false');
   for (const action of root.querySelectorAll('[data-desktop="add-highlight"], [data-desktop="clip-text"]')) action.disabled = true;
-  repaintReaderPage(reader, { preservePosition: false, revealMatch });
-  if (focus) (root.querySelector(focus) || status).focus({ preventScroll: true });
+  const surface = readerSurface;
+  if (surface?.reader === reader) {
+    surface.revealPage = reader.page;
+    surface.revealMatch = revealMatch;
+    surface.controller.scrollTo(reader.page, reader.scroll);
+    const target = activeReaderPage();
+    if (target?.dataset.painted === 'true') {
+      updateReaderMarks(reader, target, revealMatch);
+      revealReaderPage(reader, surface, target);
+      updateReaderZoomControls(reader, target);
+      updateHighlightMatchControl(reader, target);
+    }
+  } else mountReaderSurface(reader, revealMatch);
+  if (focus) (root.querySelector(focus) || root.querySelector('.reader-page-status')).focus({ preventScroll: true });
 }
 
-function readerScrollViewport(stage) {
-  const height = stage.clientHeight;
-  return { maxX: stage.scrollWidth - stage.clientWidth, maxY: stage.scrollHeight - height, top: stage.scrollTop, height };
-}
-
-function restoreReaderScroll(reader, stage) {
-  const viewport = readerScrollViewport(stage);
-  stage.scrollLeft = reader.scroll.x * Math.max(0, viewport.maxX);
-  stage.scrollTop = reader.scroll.y * Math.max(0, viewport.maxY);
+function restoreReaderScroll(reader) {
+  if (readerSurface?.reader === reader) readerSurface.controller.scrollTo(reader.page, reader.scroll);
 }
 
 function rememberScroll(reader) {
-  const page = root.querySelector('.pdf-page[data-painted="true"]');
-  if (!reader || !page || page.dataset.document !== reader.file.id || Number(page.dataset.page) !== reader.page) return;
-  const stage = page.parentElement;
-  const { maxX, maxY, top } = readerScrollViewport(stage);
-  const x = maxX > 0 ? Math.max(0, Math.min(1, stage.scrollLeft / maxX)) : reader.scroll.x;
-  const y = maxY > 0 ? Math.max(0, Math.min(1, top / maxY)) : reader.scroll.y;
-  if (x === reader.scroll.x && y === reader.scroll.y) return;
-  reader.scroll = { x, y };
+  if (!reader || readerSurface?.reader !== reader) return;
+  const position = readerSurface.controller.position();
+  if (!position) return;
+  reader.scroll = position;
   saveReadingPosition(reader);
 }
 
 function scheduleReaderScrollSave() {
   if (!state.reader) return;
+  const reader = state.reader;
   clearTimeout(readerScrollTimer);
-  readerScrollTimer = setTimeout(() => rememberScroll(state.reader), 150);
+  readerScrollTimer = setTimeout(() => rememberScroll(reader), 150);
 }
 
 function switchTab(reader, focus) {
@@ -867,7 +908,6 @@ function switchTab(reader, focus) {
     if (state.reader) state.reader.navigation++;
     dismissReaderContents(state.reader);
     rememberScroll(state.reader);
-    readerWheel = null;
   }
   state.reader = reader;
   adaptReaderView(reader);
@@ -1062,6 +1102,7 @@ async function loadReaderDocument(reader, loading, focus) {
     reader.pdf = pdf;
     if (state.reader === reader) rememberOpenedPdf(reader);
     reader.labels = undefined;
+    reader.labelsLoading = false;
     const fingerprint = pdf.fingerprints.join(':');
     if (reader.fingerprint !== undefined && reader.fingerprint !== fingerprint) {
       reader.find.running = Boolean(reader.find.query.trim());
@@ -1206,20 +1247,21 @@ function goToMatch(reader, index) {
 
 function updateReaderMarks(reader, page, revealMatch = true) {
   const { find, passage } = reader;
-  const jumpMatch = reader.jumpMatch?.page === reader.page ? reader.jumpMatch : undefined;
-  const matches = jumpMatch ? [jumpMatch] : find.hits.filter(hit => hit.page === reader.page);
-  return reader.engine.updatePdfMarks(page, matches, jumpMatch || find.hits[find.index], passage, revealMatch);
+  const number = Number(page.dataset.page);
+  const jumpMatch = reader.jumpMatch?.page === number ? reader.jumpMatch : undefined;
+  const matches = jumpMatch ? [jumpMatch] : find.hits.filter(hit => hit.page === number);
+  return reader.engine.updatePdfMarks(page, matches, jumpMatch || find.hits[find.index], number === reader.page ? passage : null, revealMatch);
 }
 
 function updateHighlightMatchControl(reader, page) {
   const { find } = reader;
   root.querySelector('[data-desktop="highlight-match"]').disabled =
-    !find.open || find.running || !reader.engine?.selectedMatch(page, find.hits[find.index]);
+    !find.open || find.running || !page || !reader.engine?.selectedMatch(page, find.hits[find.index]);
 }
 
 function updateReaderFind(reader, focus) {
-  const page = root.querySelector('.pdf-page');
-  if (!page) return;
+  const page = activeReaderPage();
+  if (!root.querySelector('.reader-find')) return;
   const { find } = reader;
   const bar = root.querySelector('.reader-find');
   const field = bar.querySelector('#pdf-query');
@@ -1230,11 +1272,11 @@ function updateReaderFind(reader, focus) {
   for (const control of bar.querySelectorAll('[data-desktop^="match-"]')) {
     control.disabled = !find.hits.length || find.running;
   }
-  if (page.dataset.page && Number(page.dataset.page) !== reader.page) refreshReaderPage(reader);
+  if (!page || Number(page.dataset.page) !== reader.page) refreshReaderPage(reader);
   else {
-    if (reader.pdf) updateReaderMarks(reader, page);
+    if (reader.pdf) for (const target of root.querySelectorAll('.pdf-page[data-painted=true]')) updateReaderMarks(reader, target, target === page);
     updateHighlightMatchControl(reader, page);
-    page.classList.toggle('region-selectable', Boolean(reader.clipRegion));
+    for (const target of root.querySelectorAll('.pdf-page[data-painted=true]')) target.classList.toggle('region-selectable', Boolean(reader.clipRegion));
     root.querySelector('[data-desktop="clip-region"]').setAttribute('aria-pressed', Boolean(reader.clipRegion));
     if (changedHeight && reader.fit === 'page') repaintReaderPage(reader);
   }
@@ -1276,7 +1318,9 @@ function resetSearch(reader) {
 
 function selectionForReader() {
   const reader = state.reader;
-  const page = root.querySelector('.pdf-page');
+  const selection = document.getSelection();
+  const node = selection?.anchorNode;
+  const page = (node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement)?.closest('.pdf-page');
   return page && reader?.engine?.selectedText(page);
 }
 
@@ -1354,7 +1398,7 @@ async function refreshReadingItems(id, highlightsChanged) {
     restoreFocus(entries, bookmark, () => entries.querySelector('[data-desktop="new-note"]'));
     void hydrateVisibleNotes(reference);
     if (highlightsChanged && reader.pdf && !reader.error) {
-      reader.engine.updatePdfAnnotations(root.querySelector('.pdf-page'), pdfHighlights(reader));
+      for (const page of root.querySelectorAll('.pdf-page[data-painted=true]')) reader.engine.updatePdfAnnotations(page, pdfHighlights(reader));
     }
   }
 }
@@ -3533,7 +3577,7 @@ async function controls(target, event) {
         if (command === 'close-annotations') toggle.focus({ preventScroll: true });
       }
       if (reader.fit === 'page' || (reader.fit && stage.clientWidth !== previousWidth)) repaintReaderPage(reader, { preservePosition: false });
-      else if (stage.clientWidth !== previousWidth || compactReader.matches) restoreReaderScroll(reader, stage);
+      else if (stage.clientWidth !== previousWidth || compactReader.matches) restoreReaderScroll(reader);
       break;
     }
     case 'expand-contents': {
@@ -3602,7 +3646,7 @@ async function controls(target, event) {
     case 'highlight-match': {
       const reader = state.reader;
       const match = reader.find.hits[reader.find.index];
-      const selected = reader.engine.selectedMatch(root.querySelector('.pdf-page'), match);
+      const selected = reader.engine.selectedMatch(activeReaderPage(), match);
       if (selected) await editReadingItem('highlight', null, selected);
       break;
     }
@@ -4579,11 +4623,11 @@ function openReaderPageAtEdge(reader, page, fromBottom) {
 }
 
 function applyReaderZoom(reader, level, focus, point) {
-  const page = root.querySelector('.pdf-page[data-painted="true"]');
-  if (page && point) {
+  const page = activeReaderPage();
+  if (page?.dataset.painted === 'true' && point) {
     const bounds = page.getBoundingClientRect();
     const fraction = (offset, start, size) => Math.max(0, Math.min(1, (offset - start) / size));
-    reader.zoomAnchor = { page: reader.page, clientX: point.clientX, clientY: point.clientY,
+    reader.zoomAnchor = { page: Number(page.dataset.page), clientX: point.clientX, clientY: point.clientY,
       x: fraction(point.clientX, bounds.left, bounds.width), y: fraction(point.clientY, bounds.top, bounds.height) };
   }
   reader.autoCompactFit = false;
@@ -4610,11 +4654,7 @@ function readerPageKey(event) {
   const stage = root.querySelector(stageSelector);
   if (!stage || (!pageKey && !horizontal && !stage.contains(target))) return false;
   event.preventDefault();
-  if (stage.firstElementChild?.dataset.painted !== 'true') return true;
   stage.focus({ preventScroll: true });
-
-  const viewport = readerScrollViewport(stage);
-  const end = Math.max(0, viewport.maxY);
   const direction = ['PageUp', 'ArrowUp', 'ArrowLeft'].includes(key) || (key === ' ' && event.shiftKey) ? -1 : 1;
   if (horizontal) {
     const next = reader.page + direction;
@@ -4623,76 +4663,25 @@ function readerPageKey(event) {
       refreshReaderPage(reader, stageSelector, false);
     }
   } else if (key === 'Home' || key === 'End') {
-    const last = key === 'End';
-    const page = last ? reader.pdf.numPages : 1;
-    if (page === reader.page) stage.scrollTop = last ? end : 0;
-    else {
-      openReaderPageAtEdge(reader, page, last);
-      refreshReaderPage(reader, stageSelector, false);
-    }
+    openReaderPageAtEdge(reader, key === 'End' ? reader.pdf.numPages : 1, key === 'End');
+    refreshReaderPage(reader, stageSelector, false);
   } else {
-    const top = Math.max(0, Math.min(end, viewport.top));
-    const atEdge = direction > 0 ? end - top <= 2 : top <= 2;
-    if (!atEdge) {
-      const step = vertical ? 48 : Math.max(1, Math.floor(viewport.height * .9));
-      stage.scrollTop = Math.max(0, Math.min(end, top + direction * step));
-    } else {
-      const next = reader.page + direction;
-      if (!event.repeat && next >= 1 && next <= reader.pdf.numPages) {
-        openReaderPageAtEdge(reader, next, direction < 0);
-        refreshReaderPage(reader, stageSelector, false);
-      }
-    }
+    stage.scrollTop += direction * (vertical ? 48 : Math.max(1, Math.floor(stage.clientHeight * .9)));
   }
   return true;
 }
 
-function turnAtPageEdge(event) {
+function readerZoomWheel(event) {
   const reader = state.reader;
-  const stage = event.currentTarget;
   if (!reader?.pdf || dialog.open || reader.clipRegion || event.buttons || event.altKey ||
-      Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-  if (event.ctrlKey || event.metaKey) {
-    event.preventDefault();
-    const level = adjacentReaderZoom(reader, event.deltaY < 0 ? 1 : -1);
-    if (level && stage.firstElementChild?.dataset.painted === 'true' &&
-        event.timeStamp - (reader.lastWheelZoom ?? -Infinity) >= 90) {
-      reader.lastWheelZoom = event.timeStamp;
-      readerWheel = null;
-      applyReaderZoom(reader, level, undefined, event);
-    }
-    return;
-  }
-  if (event.shiftKey) return;
-  const direction = Math.sign(event.deltaY);
-  const sameBurst = readerWheel?.attachment === reader.file.id &&
-    readerWheel.page === reader.page && readerWheel.direction === direction &&
-    event.timeStamp - readerWheel.time < 170;
-  if (sameBurst && readerWheel.turned) {
-    // Let the new page settle before applying the next wheel gesture.
-    event.preventDefault();
-    readerWheel.time = event.timeStamp;
-    return;
-  }
-  const atEdge = direction > 0 ? stage.scrollHeight - stage.scrollTop - stage.clientHeight <= 2 :
-    stage.scrollTop <= 2;
-  const next = reader.page + direction;
-  if (!atEdge || next < 1 || next > reader.pdf.numPages ||
-      stage.firstElementChild?.dataset.painted !== 'true' ||
-      !document.getSelection()?.isCollapsed) {
-    readerWheel = null;
-    return;
-  }
-  const scale = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 :
-    event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? stage.clientHeight : 1;
-  const distance = (sameBurst ? readerWheel.distance : 0) + Math.abs(event.deltaY * scale);
-  readerWheel = { attachment: reader.file.id, page: reader.page, direction, time: event.timeStamp, distance, turned: false };
-  if (distance < 32) return;
+      !(event.ctrlKey || event.metaKey) || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
   event.preventDefault();
-  openReaderPageAtEdge(reader, next, direction < 0);
-  readerWheel.page = next;
-  readerWheel.turned = true;
-  refreshReaderPage(reader, undefined, false);
+  const level = adjacentReaderZoom(reader, event.deltaY < 0 ? 1 : -1);
+  if (level && activeReaderPage()?.dataset.painted === 'true' &&
+      event.timeStamp - (reader.lastWheelZoom ?? -Infinity) >= 90) {
+    reader.lastWheelZoom = event.timeStamp;
+    applyReaderZoom(reader, level, undefined, event);
+  }
 }
 root.addEventListener('change', ({ target }) => {
   if (target.id === 'reader-attachment' && state.reader && target.value !== state.reader.file.id) {

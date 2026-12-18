@@ -721,7 +721,7 @@ kbd {
 }
 .reader-zoom select:disabled { opacity: .52; }
 .desktop-reader .reader-stage { scrollbar-gutter: stable both-edges; }
-.desktop-reader .pdf-page:has(canvas) { min-width: 0; }
+.desktop-reader .pdf-page { min-width: 0; }
 .reader-page-status {
   max-width: clamp(12ch, 24vw, 24ch);
   min-height: 32px;
@@ -746,7 +746,7 @@ kbd {
 }
 .reader-page-form input::-webkit-inner-spin-button { appearance: none; }
 .divider { width: 1px; align-self: stretch; margin: 3px 5px; background: var(--line); }
-.reader-stage { min-width: 0; padding: 26px 25px; overflow: auto; background: var(--reading-stage); }
+.reader-stage { position: relative; min-width: 0; padding: 26px 25px; overflow: auto; overflow-anchor: none; background: var(--reading-stage); }
 .paper-page {
   width: min(100%, calc(695px * var(--zoom)));
   min-height: 765px;
@@ -782,6 +782,7 @@ kbd {
 .note-list small { color: var(--warm-ink); }
 .pdf-page { position: relative; margin: 0 auto; width: fit-content; min-width: 190px; background: #fff; color-scheme: light; }
 .pdf-page > .muted { padding: 16px; color: #555d70; }
+.pdf-page + .pdf-page { margin-top: 16px; }
 .pdf-page canvas { display: block; }
 /* PDF.js keeps a drawing canvas in the body to measure text. */
 body > .hiddenCanvasElement { display: none; }
