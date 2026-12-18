@@ -1,6 +1,8 @@
 import { paneDivider, mountPaneSizing } from './workspace-panels.js';
 import { keyboardShortcuts } from './keyboard-shortcuts.js';
 import { icon } from './icons.js';
+import { contextMenu } from './context-menu.js';
+import { formatSearchPassage } from './project-export.js';
 import { appearance, appearanceOptions, setAppearance } from './appearance.js';
 import { rememberFocus, restoreFocus } from './control-focus.js';
 import * as desktop from './desktop.js';
@@ -17,7 +19,7 @@ import { citationStyles, cslJsonBibliography, cslRecord } from './csl.js';
 import { sanitizeBibliographyMarkup } from './citation-markup.js';
 import { citationKey, citationMetadata, isBibliographyReference, writingCitation } from './citation-keys.js';
 import { createResearchFlow, researchCommands, researchDialogs } from './research-flow.js';
-import { doiKey, duplicatePairs, duplicatesView, mergeLibrary, pdfResults, projectsView } from './research-ui.js';
+import { doiKey, duplicatePairs, duplicatesView, mergeLibrary, pdfResults, pdfSearchPreview, projectsView } from './research-ui.js';
 import { authors, createReferenceView, hasMissingPdf, journal, loadRecentPapers, publicationDate, recordRecentPaper,
   referencePage, REFERENCES_PER_PAGE, selectionRange, year } from './library-view.js';
 import { escape, button, value, quiet, importedNotes, noteBody, annotationsPanel, readerAnnotations, readerTabs, readerPageStatus, readerView, searchStatus, readerZoomLevels, adjacentReaderZoom, readerContents } from './reading-ui.js';
@@ -28,6 +30,7 @@ const dialog = document.querySelector('#import-dialog');
 const form = document.querySelector('#import-form');
 const toast = document.querySelector('#toast');
 const readingUndo = document.querySelector('#reading-undo');
+const contextual = contextMenu(reportError);
 const dropTarget = document.querySelector('#pdf-drop-target');
 const readerSessionKey = 'prometheia.desktop.open-pdfs';
 const readerAnnotationsKey = 'prometheia.desktop.annotations-open';
@@ -60,7 +63,7 @@ let annotationsOpen = loadAnnotationsPreference();
 const expandedCollections = new Set();
 const starWrites = new Set();
 const state = {
-  library: { references: [], collections: [] }, filter: 'library', selected: null, query: '',
+  library: { references: [], collections: [] }, filter: 'library', selected: null, query: '', searchOrigin: null,
   rawReferences: [],
   selection: null, selectionAnchor: null,
   group: null,
@@ -115,10 +118,27 @@ const bibliography = linkedBibliography(() => ({
 });
 const currentSearch = () => state.research.searches.find(row => state.filter === 'search:' + row.id);
 const pdfMode = () => state.filter === 'pdf-search' || Boolean(currentSearch()?.pdf);
+const searchScope = () => state.library.collections.find(row => row.id === state.filter)?.id ?? null;
+const supportsUnifiedSearch = () => !pdfMode() && !state.group && (state.filter === 'library' || Boolean(searchScope()) || Boolean(currentSearch()));
+const unifiedSearch = () => supportsUnifiedSearch() && Boolean(state.query.trim());
+function refreshUnifiedSearch() {
+  const preview = root.querySelector('[data-unified-pdf-preview]');
+  if (!preview) return;
+  const bookmark = rememberFocus(preview);
+  preview.innerHTML = unifiedSearch() ? pdfSearchPreview(state) : '';
+  restoreFocus(preview, bookmark, () => preview.querySelector('[data-desktop="search-pdf-mode"]'));
+}
+function queueUnifiedSearch() {
+  if (!unifiedSearch()) { researchFlow.cancelPdfSearch(); return; }
+  state.pdfSearch.collection = searchScope();
+  state.pdfSearch.matchMode = 'all';
+  void researchFlow.queuePdfSearch();
+  refreshUnifiedSearch();
+}
 const owner = attachment => state.library.references.find(item => item.attachments.some(file => file.id === attachment));
 const researchFlow = createResearchFlow({
   state, form, dialog, root, render, openDialog, refreshLibrary, header: modalHeader,
-  selectFilter, pdfMode, selectionForReader, startPdf, leaveReader, reportError, notice, queueCaptureCitationCheck,
+  selectFilter, pdfMode, unifiedSearch, refreshUnifiedSearch, selectionForReader, startPdf, leaveReader, reportError, notice, queueCaptureCitationCheck, hydrateGithubRepository,
   citationKey: item => item && (bibliography.reserveKeys()[item.id] || citationKey(item)),
 });
 const desktopIntents = createDesktopIntentQueue({
@@ -178,10 +198,12 @@ function folderHeading(heading, count, folder) {
     </ol></nav>
     <div class="folder-browser-meta"><p>${count} ${count === 1 ? 'reference' : 'references'}</p>
       <div class="folder-controls">
-        ${button('collection', 'New subfolder', 'plus', 'secondary small-button', value(folder.id))}
         <details class="library-tools folder-actions">
           <summary class="secondary small-button">Folder actions${icon('right', 13)}</summary>
           <div class="library-tools-panel">
+            ${button('collection', 'New subfolder', 'plus', 'nav-link', value(folder.id))}
+            ${button('rename-folder', 'Rename folder', 'edit', 'nav-link', value(folder.id))}
+            ${button('export-folder', 'Export references', 'import', 'nav-link', value(folder.id))}
             ${button('move-folder', 'Move folder', 'folder', 'nav-link', value(folder.id))}
             ${button('delete-folder', 'Delete folder', '', 'nav-link danger-button', value(folder.id))}
           </div>
@@ -203,16 +225,20 @@ function visibleReferences() {
 
 function sidebar(collections) {
   const libraryFilter = ['starred', 'recent', 'duplicates', 'missing-pdfs'].includes(state.filter);
+  const inboxCount = new Set(state.research.inbox.map(id => state.research.merged[id] || id)).size;
+  const activeFilter = state.filter === 'pdf-search'
+    ? state.pdfSearch.collection || (state.searchOrigin?.startsWith('search:') ? state.searchOrigin : 'library')
+    : state.filter;
   const nav = (id, name, glyph, title = name) =>
-    button('filter', `<span>${escape(name)}</span>`, glyph,
-      `nav-link ${id === state.filter || (id === 'library' && libraryFilter) ? 'active' : ''}`,
-      `${value(id)} title="${escape(title)}" aria-label="${escape(name)}" ${id === state.filter ? 'aria-current="page"' : ''}`);
+    button('filter', `<span>${escape(name)}</span>${id === 'inbox' && inboxCount ? `<span class="inbox-badge" aria-hidden="true">${inboxCount > 999 ? '999+' : inboxCount}</span>` : ''}`, glyph,
+      `nav-link ${id === activeFilter || (id === 'library' && libraryFilter) ? 'active' : ''}`,
+      `${value(id)} title="${escape(title)}" aria-label="${escape(name)}" ${id === activeFilter ? 'aria-current="page"' : ''} ${id === 'inbox' && inboxCount ? `aria-description="${inboxCount} ${inboxCount === 1 ? 'paper' : 'papers'} awaiting review"` : ''}`);
   const views = [
-    ['library','Library','library'], ['pdf-search','Search PDFs','search'], ['inbox','Reading inbox','paper'],
-    ['research-map','Research map','graph'], ['projects','Research projects','folder'], ['library-stats','Library stats','stats'],
+    ['library','Library','library'], ['inbox','Inbox','inbox'],
+    ['research-map','Map','graph'], ['projects','Projects','folder'], ['library-stats','Statistics','stats'],
   ];
   const option = (id, name) =>
-    `<option value="${escape(id)}" ${state.filter === id ? 'selected' : ''}>${escape(name)}</option>`;
+    `<option value="${escape(id)}" ${activeFilter === id ? 'selected' : ''}>${escape(name)}</option>`;
   const newCollection = button('collection', '', 'plus', 'icon-button',
     'aria-label="New collection" title="New collection"');
   const attention = Boolean(state.syncStatus?.issue);
@@ -251,7 +277,7 @@ function sidebar(collections) {
       </div>
     </div>
     <div class="compact-library-navigation"><select id="desktop-collection" aria-label="Library views">
-      ${views.map(([id,name]) => option(id, name)).join('')}
+      ${views.map(([id,name]) => option(id, id === 'inbox' && inboxCount ? `${name} (${inboxCount})` : name)).join('')}
       ${libraryFilter ? option(state.filter, ({starred:'Starred', recent:'Recently opened', duplicates:'Duplicates', 'missing-pdfs':'Missing PDFs'})[state.filter]) : ''}
       ${collections.length ? `<optgroup label="Collections">${collections.map(item =>
         option(item.id, '  '.repeat(Math.min(item.depth, 7)) + item.name)).join('')}</optgroup>` : ''}
@@ -315,10 +341,9 @@ function inspector(item) {
     </button>` : ''}
     <div class="detail-actions">
       ${button('cite', 'Cite', 'cite', file ? 'quiet-action' : 'primary')}
-      ${button('edit', 'Edit', 'edit', 'quiet-action')}
       ${button('related-papers', 'Related', 'graph', 'quiet-action', 'aria-label="Related papers"')}
       <details class="library-tools paper-actions"><summary class="icon-button" aria-label="Paper actions" title="Paper actions">${icon('more')}</summary>
-        <div class="library-tools-panel">${item.collections.includes(state.filter) ? button('remove-collection-reference', 'Remove from folder', 'folder', 'nav-link', value(item.id)) : ''}
+        <div class="library-tools-panel">${button('edit', 'Edit', 'edit', 'nav-link', value(item.id))}${item.collections.includes(state.filter) ? button('remove-collection-reference', 'Remove from folder', 'folder', 'nav-link', value(item.id)) : ''}
           ${button('delete-reference', 'Delete from library', '', 'nav-link danger-button', value(item.id))}</div>
       </details>
     </div>
@@ -357,7 +382,7 @@ function libraryView() {
   if (map || stats) {
     const draft = state.groupDraft;
     const body = map ? researchGroupsForm(
-      `<div class="research-page-heading"><h1 tabindex="-1">Research map</h1>
+      `<div class="research-page-heading"><h1 tabindex="-1">Map</h1>
         ${collectionScope('map-scope', state.library.collections, draft.collection)}</div>`, draft)
       : libraryStats(state.library, state.statsScope, state.statsTopics);
     return `<div class="shell research-shell">${sidebar(collections)}${paneDivider('navigation')}<main class="workspace">
@@ -365,12 +390,12 @@ function libraryView() {
     </main></div>`;
   }
   const special = pdf || ['projects','duplicates'].includes(state.filter);
-  const heading = state.group?.label || saved?.name || collectionNames.get(state.filter) || ({ recent: 'Recently opened', starred: 'Starred', 'missing-pdfs': 'Missing PDFs', inbox: 'Reading inbox' }[state.filter]) || 'Library';
+  const heading = state.group?.label || saved?.name || collectionNames.get(state.filter) || ({ recent: 'Recently opened', starred: 'Starred', 'missing-pdfs': 'Missing PDFs', inbox: 'Inbox' }[state.filter]) || 'Library';
   const items = special ? [] : visibleReferences();
   const searchLabel = pdf ? 'Search PDF text' : state.filter === 'recent' ? 'Search recently opened' : 'Search your library';
-  const top = `<header class="topbar${pdf ? ' topbar--pdf' : ''}"><label class="search">${icon('search')}<input id="desktop-query" type="text"
+  const top = `<header class="topbar${pdf ? ' topbar--pdf' : ''}"><div class="library-search-controls"><label class="search">${icon('search')}<input id="desktop-query" type="text"
       aria-label="${searchLabel}" aria-keyshortcuts="/ Control+K Meta+K"
-      placeholder="${searchLabel}" value="${escape(state.query)}"><kbd>/</kbd></label>
+      placeholder="${supportsUnifiedSearch() ? 'Search papers and PDF text' : searchLabel}" value="${escape(state.query)}"><kbd>/</kbd></label>${button(pdf ? 'search-papers-mode' : 'search-pdf-mode', pdf ? 'All results' : 'PDF text', '', 'secondary small-button search-mode')}</div>
       ${pdf ? '' : `<div class="top-actions">${button('import', 'Import', 'import')}${button('add', 'Add', 'plus', 'primary')}</div>`}</header>`;
   if (special) {
     const content = pdf ? pdfResults(state, saved, collections) : state.filter === 'duplicates' ? duplicatesView(duplicatePairs(state.library.references)) :
@@ -420,9 +445,10 @@ function referenceList(heading, items, saved) {
   const showEmptyLibrary = state.ready && !state.error && !state.library.references.length && state.filter === 'library' && !state.query;
   const empty = state.error || (!state.ready ? 'Opening your library…' : state.filter === 'missing-pdfs' && !state.query
     ? 'No missing PDFs.' : folder && !state.query.trim() && !state.group
-    ? 'No papers filed directly in this folder.' : state.library.references.length
+    ? 'No papers filed directly in this folder.' : unifiedSearch() ? 'No matching paper details.' : state.library.references.length
     ? 'No references found. Try a different search or folder.' : 'Import a Zotero library, add a PDF, or enter a reference.');
   return `${pageTitle}
+      ${unifiedSearch() ? `<div data-unified-pdf-preview>${pdfSearchPreview(state)}</div>` : ''}
       ${state.group ? `<div class="research-toolbar">
         ${button('research-map-back', 'Back to map', 'back', 'secondary small-button')}
         ${button('group-clear', 'Clear group', 'close', 'secondary small-button')}</div>` : ''}
@@ -438,7 +464,7 @@ function referenceList(heading, items, saved) {
         <h2 id="empty-heading">Your library starts here</h2>${quiet(empty)}
         <div class="research-toolbar">${button('import', 'Import from Zotero', 'import', 'primary')}
           ${button('add-pdf', 'Add PDFs', 'paper')}</div></section>`
-        : `<section class="list" aria-label="References"><div class="list-head${shortcuts ? ' has-library-filters' : ''}"><div class="list-heading"><h2>${state.query ? 'Search results' : 'References'}</h2>${plainLibrary && !pageControls ? `<span class="reference-total">${items.length.toLocaleString()} references</span>` : ''}${shortcuts}</div>
+        : `<section class="list" aria-label="References"><div class="list-head${shortcuts ? ' has-library-filters' : ''}"><div class="list-heading"><h2>${state.query ? 'Search results' : 'References'}</h2>${plainLibrary && !pageControls ? `<span class="reference-total">${items.length.toLocaleString()} ${items.length === 1 ? 'reference' : 'references'}</span>` : ''}${shortcuts}</div>
       <div class="list-controls">
         ${pageControls}
         ${!selecting && (shortcuts || canBrowseGroups || items.some(isBibliographyReference)) ? `<details class="library-tools reference-tools">
@@ -605,6 +631,7 @@ function pdfHighlights(reader) {
 let folderScroll = 0;
 
 function render(focus, { preservePosition = true, revealMatch = true } = {}) {
+  contextual.close();
   const bookmark = rememberFocus(root);
   const reader = state.reader;
   const prior = root.querySelector('.pdf-page');
@@ -617,7 +644,7 @@ function render(focus, { preservePosition = true, revealMatch = true } = {}) {
   if (previousFolders?.clientHeight) folderScroll = previousFolders.scrollTop;
   root.innerHTML = reader ? readerView(reader, state.tabs, state.library.noteBodiesDeferred, annotationsOpen) : libraryView();
   requestAnimationFrame(refreshPaneDividers);
-  if (!reader && state.filter === 'research-map') mountGroupMap(root.querySelector('.research-group-results'), state.groupDraft);
+  if (!reader && state.filter === 'research-map') mountGroupMap(root.querySelector('.research-group-results'), state.groupDraft, showMapContext);
   const folders = root.querySelector('.sidebar-folder-scroll');
   if (folders?.clientHeight) folders.scrollTop = folderScroll;
   if (root.querySelector('[data-note-loading]')) void hydrateVisibleNotes(reader?.item || current());
@@ -1460,7 +1487,7 @@ async function editReadingItem(kind, id, selection, target) {
   }
   const reader = state.reader;
   const placement = kind === 'note' && !entry && reader?.pdf
-    ? selectionForReader() || { pageIndex: reader.page - 1, rects: [] } : undefined;
+    ? selection || selectionForReader() || { pageIndex: reader.page - 1, rects: [] } : undefined;
   const pageLabels = kind === 'highlight' && !entry && selection && reader?.pdf
     ? reader.engine.pageLabels(reader.pdf) : undefined;
   state.editing = { item, entry, selection, reader, placement, pageLabels };
@@ -1509,8 +1536,7 @@ async function saveReadingItem(fields) {
   await completeReadingEdit(editing, kind, kind === 'note' ? 'Note saved.' : 'Highlight saved.');
 }
 
-async function openCitation() {
-  const item = state.reader?.item || current();
+async function openCitation(item = state.reader?.item || current()) {
   if (!item) return;
   const engine = await import('./citations.js');
   await bibliography.refresh();
@@ -2028,6 +2054,11 @@ function showFolderAction() {
   const disabled = state.busy ? 'disabled' : '';
   const cancel = button('close', 'Cancel', '', 'secondary', disabled);
   const title = escape(folder.name);
+  if (state.dialog === 'rename-folder') {
+    form.innerHTML = `${modalHeader('Rename folder', true)}<div class="reference-fields"><label>Name<input name="folder_name" required value="${escape(state.folderAction.name ?? folder.name)}" ${disabled}></label></div>
+      <footer>${cancel}<button type="submit" class="primary" ${disabled}>Rename folder</button></footer>`;
+    return;
+  }
   if (state.dialog === 'delete-folder') {
     form.innerHTML = `${modalHeader('Delete folder', true)}
       <p>Delete <strong>${title}</strong>? Its papers, PDFs, notes, and highlights stay in your library. Subfolders move up one level.</p>
@@ -2242,7 +2273,7 @@ function paintGroups(draft) {
   if (!results) return;
   results.setAttribute('aria-busy', draft.loading || draft.opening);
   results.innerHTML = researchGroupResults(draft);
-  mountGroupMap(results, draft);
+  mountGroupMap(results, draft, showMapContext);
 }
 
 async function loadStatsTopics() {
@@ -2556,7 +2587,7 @@ function renderDialog() {
       state.backupReport ? state.backupMode === 'create' ? 'Backup saved' : 'Backup verified' : 'Backup &amp; restore';
     form.innerHTML = backupForm(modalHeader(title, true), state.backupReport, state.busy, state.backupMode, state.canRestoreBackup);
   }
-  else if (state.dialog === 'move-folder' || state.dialog === 'delete-folder') showFolderAction();
+  else if (['move-folder', 'rename-folder', 'delete-folder'].includes(state.dialog)) showFolderAction();
   else if (state.dialog === 'file-selection') showCollectionFiling();
   else if (state.dialog === 'paper-removal') showReferenceRemoval();
   else if (state.dialog === 'citation-batch') showCitationBatch();
@@ -2750,6 +2781,8 @@ function reportError(error) {
   } else notice(message);
 }
 function selectFilter(filter, referenceId) {
+  researchFlow.cancelPdfSearch();
+  state.searchOrigin = null;
   inspectorOpen = false;
   const fromShortcut = document.activeElement?.matches('.library-filter');
   if (filter.startsWith('search:')) savedSearchesOpen = true;
@@ -2781,6 +2814,7 @@ function selectFilter(filter, referenceId) {
     void researchFlow.indexAll();
     void researchFlow.queuePdfSearch(true);
   }
+  else if (unifiedSearch()) queueUnifiedSearch();
   if (filter === 'projects') {
     researchFlow.loadProject().catch(reportError);
     refreshAgentProposalCount().catch(reportError);
@@ -2794,6 +2828,116 @@ function selectFilter(filter, referenceId) {
     else if (filter === 'duplicates' || filter === 'missing-pdfs') root.querySelector('.workspace-content h1')?.focus();
   }
 }
+function openReferenceEdit(item) {
+  if (!item) return;
+  state.doiDraft = null;
+  state.editDraft = { item };
+  openDialog('edit');
+  state.editDraft.initial = new FormData(form);
+}
+
+function openFolderAction(folder, action) {
+  state.folderAction = { folder, destination: folder.parent || '', name: folder.name };
+  openDialog(action);
+  form.querySelector(action === 'delete-folder' ? 'footer [data-desktop="close"]' : action === 'rename-folder' ? 'input[name="folder_name"]' : 'select')?.focus();
+}
+
+function exportFolder(folder) {
+  openBibliographyExport(state.library.references.filter(item => item.collections.includes(folder.id)), folder.name);
+}
+
+function openPaperRemoval(references, collection = null) {
+  state.referenceRemoval = { references, collection };
+  openDialog('paper-removal');
+  form.querySelector('footer [data-desktop="close"]')?.focus();
+}
+
+function showPaperContext(event, item, opener) {
+  const folder = state.library.collections.find(row => row.id === state.filter && item.collections.includes(row.id));
+  contextual.open(event, 'Paper actions', [
+    { label: 'Read paper', icon: 'paper', run: () => openReferencePdf(item.id), disabled: !preferredPdf(item) },
+    { label: 'Cite', icon: 'cite', run: () => openCitation(item), disabled: !isBibliographyReference(item) },
+    { label: 'Edit reference', icon: 'edit', run: () => openReferenceEdit(item) },
+    { label: 'Related papers', icon: 'graph', run: () => exploreRelated(item.id) },
+    { label: item.starred ? 'Unstar paper' : 'Star paper', icon: 'star', run: () => toggleStar(item) },
+    null,
+    { label: 'File paper', icon: 'folder', run: () => openFiling([item.id]) },
+    ...(folder ? [{ label: 'Remove from folder', icon: 'folder', run: () => openPaperRemoval([item.id], folder) }] : []),
+    { label: 'Delete from library', icon: 'trash', danger: true, run: () => openPaperRemoval([item.id]) },
+  ], opener);
+}
+
+function showFolderContext(event, folder, opener) {
+  contextual.open(event, 'Folder actions', [
+    { label: 'New subfolder', icon: 'plus', run: () => { state.newFolderParent = folder.id; openDialog('collection'); } },
+    { label: 'Rename folder', icon: 'edit', run: () => openFolderAction(folder, 'rename-folder') },
+    { label: 'Move folder', icon: 'folder', run: () => openFolderAction(folder, 'move-folder') },
+    { label: 'Export references', icon: 'import', run: () => exportFolder(folder), disabled: !state.library.references.some(item => item.collections.includes(folder.id) && isBibliographyReference(item)) },
+    null,
+    { label: 'Delete folder', icon: 'trash', danger: true, run: () => openFolderAction(folder, 'delete-folder') },
+  ], opener);
+}
+
+function showReaderContext(event, opener) {
+  const reader = state.reader;
+  const selection = selectionForReader();
+  if (!reader?.pdf) return;
+  const copy = async cited => {
+    const item = reader.item;
+    const key = isBibliographyReference(item) ? bibliography.reserveKeys()[item.id] || citationKey(item) : null;
+    await desktop.copyResearch(cited ? formatSearchPassage({ attachment: reader.file.id, page: selection.pageIndex + 1, excerpt: selection.text, rects: selection.rects }, item, key) : selection.text);
+    notice(cited ? 'Passage and source copied.' : 'Text copied.');
+  };
+  contextual.open(event, 'PDF actions', [
+    { label: 'Copy text', icon: 'copy', disabled: !selection, run: () => copy(false) },
+    { label: 'Copy with citation', icon: 'cite', disabled: !selection, run: () => copy(true) },
+    { label: 'Highlight', icon: 'highlight', disabled: !selection, run: () => editReadingItem('highlight', null, selection) },
+    { label: 'Add note', icon: 'edit', run: () => editReadingItem('note', null, selection) },
+  ], opener);
+}
+
+function showMapContext(event, group, select, opener) {
+  if (state.busy || dialog.open || !group) return;
+  const item = group.isPaper && state.library.references.find(row => row.id === group.key);
+  const connections = () => {
+    select();
+    const details = root.querySelector('.paper-map-details .map-selection-more');
+    if (details) details.open = true;
+  };
+  contextual.open(event, group.isPaper ? 'Paper map actions' : 'Group actions', [
+    ...(item ? [
+      { label: 'Open PDF', icon: 'paper', disabled: !preferredPdf(item), run: () => openReferencePdf(item.id) },
+      { label: 'View paper details', icon: 'info', run: () => selectFilter(state.groupDraft.collection || 'library', item.id) },
+    ] : [{ label: 'View papers', icon: 'paper', run: () => openResearchGroup(group.key) }]),
+    { label: 'Explore connections', icon: 'graph', run: connections },
+  ], opener);
+}
+
+const editableTarget = target => target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
+document.addEventListener('contextmenu', event => {
+  if (editableTarget(event.target)) return;
+  event.preventDefault();
+  if (dialog.open || state.busy || !root.contains(event.target)) return;
+  const folderLink = event.target.closest('.collection-row [data-desktop="filter"], .folder-child, .folder-path-link');
+  const folder = state.library.collections.find(row => row.id === (folderLink?.dataset.value || (event.target.closest('.folder-browser') ? state.filter : null)));
+  if (folder) { showFolderContext(event, folder, folderLink || root.querySelector('.folder-browser h1')); return; }
+  const row = event.target.closest('.paper-row[data-value]');
+  const item = row ? state.library.references.find(item => item.id === row.dataset.value) :
+    event.target.closest('#reference-details') ? current() : null;
+  if (item) {
+    if (row && item.id !== state.selected) void controls(row);
+    showPaperContext(event, item, row || root.querySelector('#reference-details h2'));
+    return;
+  }
+  if (state.reader && event.target.closest('.pdf-page')) showReaderContext(event, root.querySelector('#pdf-reading-area') || event.target);
+});
+document.addEventListener('keydown', event => {
+  if (editableTarget(event.target) || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return;
+  event.preventDefault();
+  event.stopPropagation();
+  event.target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+}, true);
+
 async function controls(target) {
   const { desktop: command, value, page, passage } = target.dataset;
   if (target.tagName === 'A') target.blur();
@@ -2811,6 +2955,28 @@ async function controls(target) {
     case 'refresh-citation-count':
       await hydrateCitationMetrics(true);
       break;
+    case 'search-pdf-mode': {
+      state.searchOrigin = currentSearch() ? state.filter : null;
+      state.pdfSearch.collection = searchScope();
+      state.pdfSearch.matchMode = 'all';
+      state.filter = 'pdf-search';
+      state.group = null;
+      resetSelection();
+      render('#desktop-query');
+      void researchFlow.indexAll();
+      void researchFlow.queuePdfSearch(true);
+      break;
+    }
+    case 'search-papers-mode': {
+      const folder = state.library.collections.some(row => row.id === state.pdfSearch.collection) ? state.pdfSearch.collection : null;
+      const saved = state.research.searches.some(row => 'search:' + row.id === state.searchOrigin && !row.pdf);
+      state.filter = folder || (saved ? state.searchOrigin : 'library');
+      state.searchOrigin = null;
+      state.selected = visibleReferences()[0]?.id;
+      queueUnifiedSearch();
+      render('#desktop-query');
+      break;
+    }
     case 'filter':
       selectFilter(value || 'library');
       break;
@@ -2864,9 +3030,7 @@ async function controls(target) {
       const collection = folderOnly ? state.library.collections.find(row => row.id === state.filter) : null;
       const references = command.endsWith('-selection') ? [...(state.selection || [])] : [value];
       if (!references.length || (folderOnly && !collection)) break;
-      state.referenceRemoval = { references, collection };
-      openDialog('paper-removal');
-      form.querySelector('footer [data-desktop="close"]')?.focus();
+      openPaperRemoval(references, collection);
       break;
     }
     case 'confirm-reference-removal': {
@@ -3490,26 +3654,22 @@ async function controls(target) {
       state.doiDraft = null;
       openDialog(command);
       break;
-    case 'edit': {
-      const item = current();
-      if (!item) return;
-      state.doiDraft = null;
-      state.editDraft = { item };
-      openDialog(command);
-      state.editDraft.initial = new FormData(form);
+    case 'edit':
+      openReferenceEdit(state.library.references.find(item => item.id === value) || current());
       break;
-    }
     case 'move-folder':
+    case 'rename-folder':
     case 'delete-folder': {
       const folder = state.library.collections.find(row => row.id === value);
       if (!folder) return;
       const menu = target.closest('details');
-      menu.open = false;
-      menu.querySelector('summary').focus();
-      state.folderAction = { folder, destination: folder.parent || '' };
-      openDialog(command);
-      const initial = command === 'delete-folder' ? 'footer [data-desktop="close"]' : 'select';
-      form.querySelector(initial)?.focus();
+      if (menu) { menu.open = false; menu.querySelector('summary')?.focus(); }
+      openFolderAction(folder, command);
+      break;
+    }
+    case 'export-folder': {
+      const folder = state.library.collections.find(row => row.id === value);
+      if (folder) exportFolder(folder);
       break;
     }
     case 'collection':
@@ -3743,7 +3903,7 @@ document.addEventListener('click', event => {
   const target = event.target.closest('[data-desktop]');
   if (!target || target.disabled) return;
   if (state.busy && !['cancel-cloud', 'close', 'stop-citation-batch'].includes(target.dataset.desktop)) return;
-  const referenceTools = target.closest('.reference-tools[open], .paper-actions[open]');
+  const referenceTools = target.closest('.reference-tools[open], .paper-actions[open], .folder-actions[open]');
   if (referenceTools) {
     referenceTools.open = false;
     referenceTools.querySelector('summary').focus();
@@ -3814,7 +3974,7 @@ form.addEventListener('submit', event => {
     return;
   }
   if (state.busy || (!researchDialogs.has(state.dialog) &&
-      !['add', 'edit', 'collection', 'note', 'highlight', 'agent', 'sync', 'local-pdfs', 'bibliography-import', 'file-selection', 'move-folder', 'delete-folder'].includes(state.dialog))) return;
+      !['add', 'edit', 'collection', 'note', 'highlight', 'agent', 'sync', 'local-pdfs', 'bibliography-import', 'file-selection', 'move-folder', 'rename-folder', 'delete-folder'].includes(state.dialog))) return;
   const data = new FormData(form);
   const { membership: _membership, ...fields } = Object.fromEntries(data);
   const submit = event.submitter;
@@ -3826,13 +3986,15 @@ form.addEventListener('submit', event => {
       await researchFlow.save(fields);
       return;
     }
-    if (state.dialog === 'move-folder' || state.dialog === 'delete-folder') {
+    if (['move-folder', 'rename-folder', 'delete-folder'].includes(state.dialog)) {
       const { folder } = state.folderAction;
       const deleting = state.dialog === 'delete-folder';
       let next = folder.id;
       if (deleting) {
         next = await desktop.deleteCollection(folder.id) || 'library';
         expandedCollections.delete(folder.id);
+      } else if (state.dialog === 'rename-folder') {
+        await desktop.renameCollection(folder.id, fields.folder_name);
       } else {
         await desktop.moveCollection(folder.id, fields.folder_destination || null);
       }
@@ -3840,7 +4002,7 @@ form.addEventListener('submit', event => {
       dialog.close();
       selectFilter(state.library.collections.some(row => row.id === next) ? next : 'library');
       root.querySelector('.folder-browser h1')?.focus();
-      notice(deleting ? 'Folder deleted. Its papers are still in your library.' : 'Folder moved.');
+      notice(deleting ? 'Folder deleted. Its papers are still in your library.' : state.dialog === 'rename-folder' ? 'Folder renamed.' : 'Folder moved.');
       return;
     }
     if (state.dialog === 'file-selection') {
@@ -4000,6 +4162,7 @@ function disableSyncNow() {
 }
 
 form.addEventListener('input', ({ target, isComposing }) => {
+  if (state.dialog === 'rename-folder' && target.name === 'folder_name') state.folderAction.name = target.value;
   if (target.id === 'citation-key') {
     state.citation.draft = target.value;
     target.removeAttribute('aria-invalid');
@@ -4155,6 +4318,7 @@ root.addEventListener('input', ({ target, isComposing }) => {
   const previousItems = leavingResearch ? null : visibleReferences();
   state.query = target.value;
   if (leavingResearch) state.filter = 'library';
+  queueUnifiedSearch();
   const items = visibleReferences();
   const selected = state.selected;
   if (!items.some(item => item.id === selected)) state.selected = items[0]?.id;
@@ -4557,6 +4721,10 @@ document.addEventListener('keydown', event => {
     const item = visibleReferences()[0];
     const file = item && preferredPdf(item);
     if (file) startPdf(file.id);
+    else if (unifiedSearch()) {
+      const first = root.querySelector('[data-desktop="open-pdf-hit"]');
+      if (first) researchFlow.controls('open-pdf-hit', first).catch(reportError);
+    }
   }
 });
 let resizeTimer;
@@ -4645,7 +4813,7 @@ dialog.addEventListener('close', () => {
   if (dialog.open) return;
   if (state.dialog === 'bibliography-import') state.bibliographyImportDraft = null;
   if (state.dialog === 'paper-removal') state.referenceRemoval = null;
-  if (state.dialog === 'move-folder' || state.dialog === 'delete-folder') state.folderAction = null;
+  if (['move-folder', 'rename-folder', 'delete-folder'].includes(state.dialog)) state.folderAction = null;
   if (state.dialog === 'edit') state.editDraft = null;
   if (state.dialog === 'export') state.exportDraft = null;
   if (state.dialog === 'bibliography' && state.filter === 'projects') render();

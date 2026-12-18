@@ -49,7 +49,7 @@ export function libraryStats(library, collection, topics) {
   const topAuthors = [...authors].sort((a, b) => b[1] - a[1] || names.get(a[0]).localeCompare(names.get(b[0])))
     .slice(0, 6).map(([name, count]) => [names.get(name), count]);
   const topTopics = topics?.groups?.slice(0, 6).map(group => [group.label, group.paper_count]);
-  return `<div class="research-page-heading"><h1 tabindex="-1">Library stats</h1>
+  return `<div class="research-page-heading"><h1 tabindex="-1">Statistics</h1>
     ${collectionScope('stats-scope', library.collections, collection)}</div>
   <dl class="stats-summary">${metrics.map(([label, count]) =>
     `<div><dt>${label}</dt><dd>${count.toLocaleString()}</dd></div>`).join('')}</dl>

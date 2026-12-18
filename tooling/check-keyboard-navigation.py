@@ -58,7 +58,12 @@ FIXTURE = """
         }
         return snapshot;
       }
-      if (name === 'research_action') return {inbox: [], merged: {}, searches: [], projects: []};
+      if (name === 'research_action') {
+        if (args.action.type === 'searchPdfPage') return {hits: [], hasMore: false};
+        if (args.action.type === 'pdfIndexStatus') return {indexed: 0, available: 1, pending: 1};
+        if (args.action.type === 'pendingIndex') return [];
+        return {inbox: [], merged: {}, searches: [], projects: []};
+      }
       if (name === 'sync_status') return {target: {kind:'folder', path:'/tmp/sync-fixture'}, automatic: false};
       if (name === 'sync_now') return new Promise(resolve => {
         window.finishSync = () => resolve({updatedLibrary: false});
@@ -244,6 +249,7 @@ def check_doi_discovery(browser, url, width):
     page.goto(url)
     if width <= 940:
         page.get_by_role("button", name="Reference details", exact=True).click()
+    page.locator(".paper-actions summary").click()
     page.get_by_role("button", name="Edit", exact=True).filter(visible=True).click()
     dialog = page.get_by_role("dialog", name="Edit reference")
     title = dialog.get_by_role("textbox", name="Title", exact=True)
@@ -493,7 +499,7 @@ def check_project_management(browser, url):
       };
     """)
     page.goto(url)
-    page.get_by_role("button", name="Research projects", exact=True).click()
+    page.get_by_role("button", name="Projects", exact=True).click()
     add = page.get_by_role("button", name="New project")
     dialog = page.get_by_role("dialog")
     add.click()
@@ -545,7 +551,7 @@ def check_group_map(browser, url, width, height):
     page.goto(url)
     page.locator(".reference-tools > summary").click()
     page.get_by_role("button", name="Explore groups").click()
-    expect(page.get_by_role("heading", name="Research map")).to_be_visible()
+    expect(page.get_by_role("heading", name="Map")).to_be_visible()
     graph = page.get_by_role("region", name="Research group map")
     expect(graph).to_be_visible()
     node = graph.get_by_role("button", name="Optical calibration", exact=True)
@@ -557,7 +563,7 @@ def check_group_map(browser, url, width, height):
     page.get_by_role("button", name="List", exact=True).click()
     expect(page.get_by_role("list", name="Research groups")).to_contain_text("Sensor accuracy")
     page.get_by_role("button", name="Authors", exact=True).click()
-    page.get_by_role("button", name="Map", exact=True).click()
+    page.get_by_role("button", name="Graph", exact=True).click()
     graph.get_by_role("button", name="Ada Lovelace", exact=True).click()
     page.get_by_role("button", name="View papers").click()
     expect(page.get_by_role("heading", name="Ada Lovelace", exact=True)).to_be_visible()
@@ -609,7 +615,7 @@ def check_agent_project_proposal(browser, url):
     dialog.get_by_role("button", name="Save access").click()
     page.wait_for_function("window.savedAgentAccess?.allowProjectProposals")
     page.keyboard.press("Escape")
-    page.get_by_role("button", name="Research projects", exact=True).click()
+    page.get_by_role("button", name="Projects", exact=True).click()
     page.get_by_role("button", name="Agent proposals (1)").click()
     dialog.get_by_role("button", name="Review", exact=True).click()
     dialog.get_by_label("Finding").fill("Revised finding")
@@ -628,6 +634,144 @@ def check_agent_project_proposal(browser, url):
     assert action["review"]["paperIds"] == []
     assert action["review"]["searches"] == [0]
     assert action["review"]["evidence"][0]["finding"] == "Revised finding"
+    page.close()
+
+
+def check_unified_library_search(browser, url, width):
+    page = browser.new_page(viewport={"width": width, "height": 780})
+    page.add_init_script(FIXTURE + """
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      let inbox = ['ref'];
+      window.pdfQueries = [];
+      window.__TAURI_INTERNALS__.invoke = async (name, args) => {
+        if (name === 'research_action') {
+          const action = args.action;
+          if (action.type === 'load') return {inbox, merged:{}, searches:[], projects:[]};
+          if (action.type === 'inboxDone') { inbox = []; return null; }
+          if (action.type === 'searchPdfPage') {
+            window.pdfQueries.push(action);
+            return { hits: action.query === 'fixture' ? [{ attachment:'appendix', page:2,
+              title:'Calibration study', excerpt:'Prometheia benchmark fixture', paperPosition:1 }] : [], hasMore:false };
+          }
+        }
+        return invoke(name,args);
+      };
+    """)
+    page.goto(url)
+    sidebar = page.get_by_role("complementary", name="Library navigation")
+    if width > 940:
+        workspace = sidebar.get_by_role("navigation", name="Workspace")
+        expect(workspace.get_by_role("button", name="Inbox", exact=True).locator('.inbox-badge')).to_have_text("1")
+        expect(workspace.get_by_role("button", name="Search PDFs", exact=True)).to_have_count(0)
+        expect(workspace.get_by_role("button", name="Map", exact=True)).to_be_visible()
+        expect(workspace.get_by_role("button", name="Statistics", exact=True)).to_be_visible()
+    else:
+        expect(sidebar.get_by_role("combobox", name="Library views").locator('option[value="inbox"]')).to_have_text("Inbox (1)")
+    query = page.locator('#desktop-query')
+    query.fill('fixture')
+    preview = page.get_by_role("region", name="PDF text results")
+    expect(preview.get_by_text('1 matching page', exact=True)).to_be_visible()
+    expect(preview.get_by_role('button', name='Calibration study Open page 2 Prometheia benchmark fixture')).to_be_visible()
+    assert page.evaluate('window.pdfQueries.at(-1).collection === null')
+    expect(page.locator('.paper-row')).to_have_count(0)
+    preview.get_by_role('button', name='View all pages').click()
+    expect(query).to_have_value('fixture')
+    expect(page.locator('[data-desktop="open-pdf-hit"]')).to_have_count(1)
+    page.get_by_role('button', name='All results', exact=True).click()
+    expect(preview.get_by_text('1 matching page', exact=True)).to_be_visible()
+    expect(query).to_have_value('fixture')
+    if width > 940:
+        sidebar.get_by_role('button', name='Calibration', exact=True).click()
+    else:
+        sidebar.get_by_role('combobox', name='Library views').select_option('calibration')
+    query.fill('fixture')
+    expect(preview.get_by_text('1 matching page', exact=True)).to_be_visible()
+    assert page.evaluate('window.pdfQueries.at(-1).collection === "calibration"')
+    preview.locator('[data-desktop="open-pdf-hit"]').click()
+    page.wait_for_function("typeof window.finishPdf === 'function'")
+    page.evaluate('window.finishPdf()')
+    expect(page.locator('.pdf-page[data-painted="true"]')).to_have_attribute('data-page','2')
+    page.get_by_role('button', name='Back to search').click()
+    expect(query).to_have_value('fixture')
+    expect(preview.get_by_text('1 matching page', exact=True)).to_be_visible()
+    query.fill('')
+    expect(preview).to_have_count(0)
+    if width > 940:
+        sidebar.get_by_role('button', name='Inbox', exact=True).click()
+    else:
+        sidebar.get_by_role('combobox', name='Library views').select_option('inbox')
+    page.get_by_role('button', name='Mark as reviewed').click()
+    if width > 940:
+        expect(sidebar.locator('.inbox-badge')).to_have_count(0)
+    else:
+        expect(sidebar.get_by_role('combobox', name='Library views').locator('option[value="inbox"]')).to_have_text('Inbox')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.close()
+
+
+def check_context_menus(browser, url):
+    page = browser.new_page(viewport={"width": 1360, "height": 800})
+    page.add_init_script(FIXTURE + """
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      let folderName = 'Calibration';
+      window.contextCopies = [];
+      window.__TAURI_INTERNALS__.invoke = async (name, args) => {
+        if (name === 'copy_research_content') { window.contextCopies.push(args.text); return null; }
+        if (name === 'rename_collection') { folderName = args.name; return null; }
+        const result = await invoke(name, args);
+        if (name === 'library_snapshot') result.collections[0].name = folderName;
+        return result;
+      };
+    """)
+    page.goto(url)
+    row = page.locator('.paper-row.selected')
+    row.click(button='right')
+    menu = page.get_by_role('menu', name='Paper actions')
+    expect(menu).to_be_visible()
+    expect(menu.get_by_role('menuitem', name='Read paper')).to_be_focused()
+    page.keyboard.press('End')
+    expect(menu.get_by_role('menuitem', name='Delete from library')).to_be_focused()
+    page.keyboard.press('Enter')
+    deletion = page.get_by_role('dialog', name='Delete from library')
+    expect(deletion).to_be_visible()
+    deletion.get_by_role('button', name='Cancel').click()
+    row.press('Shift+F10')
+    expect(menu).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(menu).to_be_hidden()
+    expect(row).to_be_focused()
+    folder = page.get_by_role('complementary', name='Library navigation').get_by_role('button', name='Calibration', exact=True)
+    folder.click(button='right')
+    folder_menu = page.get_by_role('menu', name='Folder actions')
+    expect(folder_menu.get_by_role('menuitem', name='Export references')).to_be_visible()
+    folder_menu.get_by_role('menuitem', name='Rename folder').click()
+    rename = page.get_by_role('dialog', name='Rename folder')
+    expect(rename.get_by_label('Name')).to_have_value('Calibration')
+    rename.get_by_label('Name').fill('Optics')
+    rename.get_by_role('button', name='Rename folder').click()
+    expect(page.get_by_role('heading', name='Optics')).to_be_visible()
+    assert page.locator('#desktop-query').evaluate("el => el.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true}))")
+    assert not page.locator('.workspace-content').evaluate("el => el.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true}))")
+    row.click(button='right')
+    menu.get_by_role('menuitem', name='Read paper').click()
+    page.wait_for_function("typeof window.finishPdf === 'function'")
+    page.evaluate('window.finishPdf()')
+    text = page.locator('.pdf-text-layer span').filter(has_text='fixture').first
+    expect(text).to_be_visible()
+    text.evaluate("el => { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }")
+    text.click(button='right')
+    pdf_menu = page.get_by_role('menu', name='PDF actions')
+    expect(pdf_menu.get_by_role('menuitem', name='Copy with citation')).to_be_enabled()
+    pdf_menu.get_by_role('menuitem', name='Copy with citation').click()
+    page.wait_for_function('window.contextCopies.length === 1')
+    assert 'prometheia://open?attachment=pdf&page=1' in page.evaluate('window.contextCopies[0]')
+    assert 'fixture' in page.evaluate('window.contextCopies[0]')
+    text.evaluate("el => { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }")
+    text.click(button='right')
+    pdf_menu.get_by_role('menuitem', name='Highlight').click()
+    highlight = page.get_by_role('dialog', name='Add highlight')
+    assert 'fixture' in highlight.get_by_label('Selected text').input_value()
+    page.keyboard.press('Escape')
     page.close()
 
 
@@ -668,7 +812,7 @@ def check_sidebar_and_shortcuts(browser, url, width):
     dialog = page.get_by_role("dialog", name="Keyboard shortcuts", exact=True)
     expect(dialog.get_by_role("heading", name="PDF reader")).to_be_visible()
     expect(dialog.get_by_role("heading", name="Open documents")).to_have_count(1)
-    expect(dialog.get_by_role("heading", name="Research map and related paper graphs")).to_have_count(1)
+    expect(dialog.get_by_role("heading", name="Map and related paper graphs")).to_have_count(1)
     expect(dialog.get_by_role("button", name="Close dialog")).to_be_in_viewport()
     assert dialog.get_by_role("region", name="Shortcut list").evaluate("node => node.scrollHeight > node.clientHeight")
     page.keyboard.press("Escape")
@@ -678,10 +822,10 @@ def check_sidebar_and_shortcuts(browser, url, width):
     expect(dialog).to_be_visible()
     page.keyboard.press("Escape")
     if width > 940:
-        side.get_by_role("button", name="Research projects", exact=True).click()
+        side.get_by_role("button", name="Projects", exact=True).click()
     else:
         side.get_by_role("combobox", name="Library views").select_option("projects")
-    expect(page.get_by_role("heading", name="Research projects")).to_be_visible()
+    expect(page.get_by_role("heading", name="Projects")).to_be_visible()
     expect(page.locator("#desktop-query")).to_have_count(0)
     page.keyboard.press("Control+k")
     expect(page.get_by_role("textbox", name="Search your library")).to_be_focused()
@@ -762,7 +906,7 @@ def check_dense_group_map(browser, url, width):
     if width <= 940:
         page.get_by_role("combobox", name="Library views").select_option("research-map")
     else:
-        page.get_by_role("button", name="Research map", exact=True).click()
+        page.get_by_role("button", name="Map", exact=True).click()
     graph = page.get_by_role("region", name="Research group map")
     canvas = graph.locator("canvas")
     expect(canvas).to_be_visible()
@@ -775,6 +919,12 @@ def check_dense_group_map(browser, url, width):
     page.get_by_role("button", name="Next groups", exact=True).click()
     page.get_by_role("list", name="Map groups").get_by_role("button", name="Topic 51 1", exact=True).click()
     expect(page.get_by_role("region", name="Selected group")).to_contain_text("Topic 51")
+    graph.focus()
+    expect(graph).to_be_focused()
+    graph.press('Shift+F10')
+    expect(page.get_by_role('menu', name='Group actions').get_by_role('menuitem', name='Explore connections')).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(graph).to_be_focused()
     assert graph.evaluate("(map) => map.scrollWidth > map.clientWidth")
     page.get_by_role("button", name="Clear selection").click()
     page.get_by_role("button", name="Fit map").click()
@@ -786,7 +936,7 @@ def check_dense_group_map(browser, url, width):
     expect(page.get_by_role("list", name="Research groups").locator("li")).to_have_count(100)
     page.get_by_role("button", name="Next", exact=True).click()
     expect(page.locator(".map-full-list-pager")).to_contain_text("101–200")
-    page.get_by_role("button", name="Map", exact=True).click()
+    page.get_by_role("button", name="Graph", exact=True).click()
     page.get_by_role("searchbox", name="Find a group").fill("Topic 2500")
     expect(graph.get_by_role("button", name="Topic 2500", exact=True)).to_be_visible()
     expect(graph.locator("canvas")).to_have_count(0)
@@ -820,7 +970,7 @@ def check_paper_citation_map(browser, url, width):
     if width <= 940:
         page.get_by_role("combobox", name="Library views").select_option("research-map")
     else:
-        page.get_by_role("button", name="Research map", exact=True).click()
+        page.get_by_role("button", name="Map", exact=True).click()
     page.get_by_role("button", name="Papers", exact=True).click()
     graph=page.get_by_role("region", name="Paper citation map")
     expect(graph.locator("[data-map-node]")).to_have_count(3)
@@ -828,11 +978,13 @@ def check_paper_citation_map(browser, url, width):
     expect(page.get_by_text("1 of 3 papers indexed · 1 PDF identifier link")).to_be_visible()
     expect(page.get_by_role("button", name="Index PDFs", exact=True)).to_be_visible()
     expect(page.get_by_role("region", name="Selected paper")).to_be_hidden()
-    graph.get_by_role("button", name="Calibration study", exact=True).click()
+    graph.get_by_role("button", name="Calibration study", exact=True).click(button="right")
+    map_menu = page.get_by_role("menu", name="Paper map actions")
+    expect(map_menu.get_by_role("menuitem", name="Open PDF")).to_be_visible()
+    map_menu.get_by_role("menuitem", name="Explore connections").click()
     panel=page.get_by_role("region", name="Selected paper")
     expect(panel).to_contain_text("1 citation link")
     expect(panel.get_by_role("button", name="View paper")).to_be_visible()
-    panel.locator(".map-selection-more summary").click()
     expect(panel).to_contain_text("Mentions")
     expect(panel.get_by_role("button", name="Open source page 1")).to_be_visible()
     panel.get_by_role("button", name="Optical method", exact=True).click()
@@ -883,7 +1035,7 @@ def check_stats_workspace(browser, url, width):
     if width <= 940:
         page.get_by_role("combobox", name="Library views").select_option("library-stats")
     else:
-        page.get_by_role("button", name="Library stats", exact=True).click()
+        page.get_by_role("button", name="Statistics", exact=True).click()
     expect(page.locator(".stats-summary dd").first).to_have_text("2")
     expect(page.locator(".stats-decades li")).to_have_count(2)
     page.locator("#stats-scope").select_option("calibration")
@@ -1194,7 +1346,7 @@ def check_adjustable_sidebars(browser, url):
     page.get_by_role("button", name="Reference details", exact=True).click()
     expect(right).to_be_visible()
     assert details.bounding_box()["width"] == adjusted_right
-    page.get_by_role("button", name="Research map", exact=True).click()
+    page.get_by_role("button", name="Map", exact=True).click()
     expect(left).to_be_visible()
     assert nav.bounding_box()["width"] == adjusted_left
     expect(right).to_have_count(0)
@@ -1396,7 +1548,7 @@ def check_folder_actions(browser, url, width):
     """)
     page.goto(url)
     views = page.get_by_role("combobox", name="Library views")
-    if views.is_visible():
+    if width <= 940:
         views.select_option("calibration")
     else:
         page.get_by_role("complementary", name="Library navigation").get_by_role("button", name="Calibration", exact=True).click()
@@ -1424,7 +1576,7 @@ def check_folder_actions(browser, url, width):
     delete.get_by_role("button", name="Delete folder").click()
     expect(page.get_by_role("heading", name="Archive", exact=True)).to_be_visible()
     expect(page.get_by_role("list", name="Subfolders").get_by_role("button", name="Subfolder")).to_be_visible()
-    if views.is_visible():
+    if width <= 940:
         views.select_option("library")
     else:
         page.get_by_role("button", name="Library", exact=True).click()
@@ -1538,7 +1690,7 @@ def check_collection_removal(browser, url, width):
     page.goto(url)
     collection = page.get_by_role("complementary", name="Library navigation").get_by_role("button", name="Calibration", exact=True)
     views = page.get_by_role("combobox", name="Library views")
-    if views.is_visible():
+    if width <= 940:
         views.select_option("calibration")
     else:
         collection.click()
@@ -1575,7 +1727,7 @@ def check_collection_removal(browser, url, width):
     expect(page.get_by_text("Removed 2 references from Calibration.")).to_be_visible()
     expect(page.locator(".paper-row")).to_have_count(0)
     expect(page.locator("#desktop-query")).to_be_focused()
-    if views.is_visible():
+    if width <= 940:
         views.select_option("archive")
     else:
         page.get_by_role("complementary", name="Library navigation").get_by_role("button", name="Archive", exact=True).click()
@@ -2144,7 +2296,7 @@ def check_stale_pdf_hit(browser, url, return_to_original_page=False):
       };
     """)
     page.goto(url)
-    page.get_by_role("button", name="Search PDFs", exact=True).click()
+    page.get_by_role("button", name="PDF text", exact=True).click()
     page.locator("#desktop-query").fill("fixture")
     hit = page.locator('[data-desktop="open-pdf-hit"]')
     hit.click()
@@ -2257,6 +2409,8 @@ def main():
             print(f"Research group map passed at {width}×{height}px")
         for width in (1360, 640):
             check_sidebar_and_shortcuts(browser, url, width)
+            check_unified_library_search(browser, url, width)
+            print(f"Unified library and PDF search, scope, and Inbox badge passed at {width}px")
             print(f"Pinned sidebar and keyboard shortcuts passed at {width}px")
             check_full_group_map(browser, url, width)
             print(f"Full map, wheel zoom, pan and List passed at {width}px")
@@ -2745,6 +2899,8 @@ def main():
             print(f"Collection removal passed at {width}px")
             check_formatted_bibliography(browser, url, width)
             print(f"Formatted bibliography passed at {width}px")
+        check_context_menus(browser, url)
+        print("Context menus, keyboard navigation, folder rename, PDF copy and highlight passed")
         check_reference_deletion(browser, url)
         print("Single folder removal, confirmed library deletion and bulk deletion passed")
         check_github_repository(browser, url)

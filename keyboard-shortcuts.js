@@ -5,6 +5,7 @@ export function keyboardShortcuts() {
   const sections = [
     ['Library and search', [
       ['Open keyboard shortcuts', [['F1']]],
+      ['Open contextual actions', [['Shift', 'F10']]],
       ['Focus library or PDF search', [[cmd, 'K'], ['/']]],
       ['Open the first result from search', [['Enter']]],
       ['Move between focused reference rows', [['↑'], ['↓']]],
@@ -30,9 +31,9 @@ export function keyboardShortcuts() {
       ['Navigate when the tab strip has focus', [['←'], ['→'], ['Home'], ['End']]],
       ['Close the focused tab', [['Delete']]],
     ]],
-    ['Research map and related paper graphs', [
+    ['Map and related paper graphs', [
       ['Zoom in, zoom out, or fit the graph', [['+'], ['−'], ['0']]],
-      ['Zoom around the pointer on Research Map', [['Scroll']]],
+      ['Zoom around the pointer on Map', [['Scroll']]],
       ['Zoom around the pointer in Related papers', [[cmd, 'Scroll']]],
     ]],
     ['Dialogs and lookup', [

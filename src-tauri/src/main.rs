@@ -362,6 +362,15 @@ async fn create_collection(
 }
 
 #[tauri::command]
+async fn rename_collection(
+    directory: State<'_, DataDirectory>,
+    folder: String,
+    name: String,
+) -> Result<(), String> {
+    run(directory, move |library| library.rename_collection(&folder, &name)).await
+}
+
+#[tauri::command]
 async fn move_collection(
     directory: State<'_, DataDirectory>,
     folder: String,
@@ -971,6 +980,7 @@ fn main() {
             update_reference,
             set_star,
             create_collection,
+            rename_collection,
             move_collection,
             delete_collection,
             lookup_doi,

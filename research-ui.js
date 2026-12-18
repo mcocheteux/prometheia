@@ -174,6 +174,35 @@ function highlightSearchTerms(excerpt, terms) {
     terms.has(normalize(part)) ? `<mark>${escape(part)}</mark>` : escape(part)).join('');
 }
 
+function pdfResultRows(pages, query) {
+  const terms = new Set(normalize(query).split(' ').filter(Boolean));
+  return pages.map(hit => {
+    const title = escape(hit.title);
+    const target = `${value(hit.attachment)} data-page="${hit.page}"`;
+    return `<article class="pdf-result-row">
+      ${button('open-pdf-hit', `<span class="pdf-result-heading"><strong>${title}</strong>
+        <small>Open page ${hit.page}${hit.ocr ? ' · Recognized text' : ''}</small></span>
+        <span class="pdf-result-excerpt">${highlightSearchTerms(hit.excerpt, terms)}</span>`, '', 'pdf-result', target)}
+      ${button('copy-pdf-hit', 'Copy with citation', 'cite', 'secondary small-button pdf-result-copy',
+        `${target} aria-label="Copy with citation for ${title}, PDF page ${hit.page}"`)}
+    </article>`;
+  }).join('');
+}
+
+export function pdfSearchPreview(state) {
+  const { hits, searching, error, hasMore, coverage, collection } = state.pdfSearch;
+  if (!state.query.trim()) return '';
+  const status = coverage?.collection === collection ? coverage : null;
+  const needsIndex = status && status.available > 0 && !status.indexed;
+  const summary = searching ? 'Searching indexed PDFs…' : error ? 'PDF search unavailable' :
+    hits.length ? `${hits.length.toLocaleString()}${hasMore ? '+' : ''} matching ${hits.length === 1 ? 'page' : 'pages'}` :
+    needsIndex ? 'No PDFs indexed yet' : status?.available === 0 ? 'No local PDFs' : 'No matches in indexed PDFs';
+  return `<section class="unified-pdf-results" aria-label="PDF text results">
+    <div class="unified-pdf-heading"><h2>PDF text</h2><span role="status">${summary}</span>
+      ${button('search-pdf-mode', hits.length ? 'View all pages' : needsIndex ? 'Index PDFs' : 'Search options', '', 'quiet-action small-button')}</div>
+    ${!searching && hits.length ? `<div class="pdf-results">${pdfResultRows(hits.slice(0, 2), state.query)}</div>` : ''}</section>`;
+}
+
 export function pdfResults(state, saved, collections) {
   const { collection, matchMode, hits, coverage, indexing, paused, done, total, searching, hasMore,
     loadingMore, error, indexError, statusError } = state.pdfSearch;
@@ -186,18 +215,6 @@ export function pdfResults(state, saved, collections) {
   const withoutText = status?.withoutText ?? 0;
   const indexLabel = paused ? 'Resume library indexing' : 'Index library PDFs';
   const morePages = hits.findIndex(hit => hit.paperPosition > 1);
-  const terms = new Set(normalize(state.query).split(' ').filter(Boolean));
-  const resultRows = pages => pages.map(hit => {
-    const title = escape(hit.title);
-    const target = `${value(hit.attachment)} data-page="${hit.page}"`;
-    return `<article class="pdf-result-row">
-      ${button('open-pdf-hit', `<span class="pdf-result-heading"><strong>${title}</strong>
-        <small>Open page ${hit.page}${hit.ocr ? ' · Recognized text' : ''}</small></span>
-        <span class="pdf-result-excerpt">${highlightSearchTerms(hit.excerpt, terms)}</span>`, '', 'pdf-result', target)}
-      ${button('copy-pdf-hit', 'Copy with citation', 'cite', 'secondary small-button pdf-result-copy',
-        `${target} aria-label="Copy with citation for ${title}, PDF page ${hit.page}"`)}
-    </article>`;
-  }).join('');
   const empty = !state.query.trim() ? 'Enter words to search PDF text.'
     : !status ? 'No matching pages.'
     : !available ? `There are no local PDFs in ${scopeLabel}.`
@@ -205,7 +222,7 @@ export function pdfResults(state, saved, collections) {
     : indexed === withoutText ? `The indexed PDFs in ${scopeLabel} have no searchable text.`
     : indexed < available ? 'No matches in the PDFs indexed so far.'
     : `No matching pages in ${scopeLabel}.`;
-  return `<div class="page-title"><h1>${escape(saved?.name || 'Search PDFs')}</h1>
+  return `<div class="page-title"><h1>${escape(saved?.name || 'PDF text')}</h1>
     <p>Find text across indexed PDFs and open the matching page.</p></div>
     <div class="research-toolbar">
       ${collections.length || unavailable ? `<label class="research-select"><span>Search in</span>
@@ -245,9 +262,9 @@ export function pdfResults(state, saved, collections) {
     ${withoutText ? quiet(`${withoutText.toLocaleString()} ${withoutText === 1 ? 'indexed PDF has' : 'indexed PDFs have'} no searchable text. Open a scanned PDF and choose Recognize text to add it to library search.`) : ''}
     ${hits.length ? `<p class="muted pdf-result-count" role="status">Showing ${hits.length.toLocaleString()} matching ${hits.length === 1 ? 'page' : 'pages'}${hasMore ? ' so far' : ''}.</p>` : ''}
     <div class="pdf-results">${unavailable ? quiet('Choose an available collection to search.') : searching ? '<p class="muted" role="status">Searching PDFs…</p>' :
-      hits.length ? morePages < 0 ? resultRows(hits)
-        : `<h2>Best match per paper</h2>${resultRows(hits.slice(0, morePages))}
-          <h2>More matching pages</h2>${resultRows(hits.slice(morePages))}` :
+      hits.length ? morePages < 0 ? pdfResultRows(hits, state.query)
+        : `<h2>Best match per paper</h2>${pdfResultRows(hits.slice(0, morePages), state.query)}
+          <h2>More matching pages</h2>${pdfResultRows(hits.slice(morePages), state.query)}` :
       quiet(empty)}</div>
     ${hasMore ? button('more-pdf-hits', loadingMore ? 'Loading…' : 'Show more matching pages', '', 'secondary',
       loadingMore ? 'aria-disabled="true"' : '') : ''}`;
@@ -287,7 +304,7 @@ export function projectsView(state, titleFor, bibliographies = []) {
   const papers = projectSources(state, project);
   const links = bibliographies.filter(item => folder && item.collection === folder.id);
   const canExport = state.projectContent.project === project?.id && Boolean(clips.length || evidence.length || papers.length);
-  return `<div class="page-title"><h1>Research projects</h1><p>Keep clips and evidence together with their source pages.</p></div>
+  return `<div class="page-title"><h1>Projects</h1><p>Keep clips and evidence together with their source pages.</p></div>
     <div class="research-toolbar">${projects.length ? `<label class="research-select"><span>Project</span><select id="research-project">${projectOptions(projects, state.project)}</select></label>` : ''}
       ${button('new-project', 'New project', 'plus', projects.length ? 'secondary' : 'primary')}
       ${button('agent-proposals', state.research.proposalCount ? `Agent proposals (${state.research.proposalCount})` : 'Agent proposals', '', 'secondary')}

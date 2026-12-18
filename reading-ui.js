@@ -211,7 +211,7 @@ export function readerView(reader, tabs, deferNoteBodies, annotationsOpen) {
         ${button('ocr-pdf', reader.ocrRunning ? 'Recognizing text…' : 'Recognize text', 'search', 'secondary small-button',
           `title="Recognize text for library search" ${pdf ? '' : 'disabled'} ${reader.ocrRunning ? 'aria-disabled="true"' : ''}`)}</div>
       ${reader.ocrMessage ? `<div class="reader-ocr-result"><p class="muted" role="status">${escape(reader.ocrMessage)}</p>
-        ${reader.ocrSearchable ? button('search-recognized-pdf', 'Search PDFs', 'search', 'secondary small-button') : ''}</div>` : ''}
+        ${reader.ocrSearchable ? button('search-recognized-pdf', 'Search PDF text', 'search', 'secondary small-button') : ''}</div>` : ''}
       <div class="reader-entries">${readerAnnotations(reader, deferNoteBodies)}</div>
     </aside>
   </div>`;

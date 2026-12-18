@@ -35,7 +35,7 @@ function citedPage(row, item, key, rects = []) {
 }
 
 export function formatSearchPassage(hit, item, key) {
-  return `${quotedText(hit.excerpt)}\n\n${citedPage(hit, item, key)}${hit.ocr ? ' · OCR excerpt' : ''}`;
+  return `${quotedText(hit.excerpt)}\n\n${citedPage(hit, item, key, hit.rects)}${hit.ocr ? ' · OCR excerpt' : ''}`;
 }
 
 export function projectExport(title, { clips, evidence }, references, citationKey, folderSources = [], aliases = {}) {

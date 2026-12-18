@@ -120,7 +120,7 @@ function groupDetails(group, opening, neighbors, paperTitles) {
       'group-paper', escape(paper.title), 'paper', 'map-example', value(paper.id))}</li>`).join('')}</ul></div>` : ''}</details>` : ''}`;
 }
 
-export function mountGroupMap(results, draft) {
+export function mountGroupMap(results, draft, onContext) {
   if (!results.querySelector('.paper-map-viewport')) return;
   const shown = draft.groups;
   const { links, edges, positions } = mapModel(shown);
@@ -128,16 +128,18 @@ export function mountGroupMap(results, draft) {
     draft.selectedGroup = shown[index]?.key;
     return describeGroup(shown, links, index, draft.opening, draft.paperTitles);
   };
+  const context = (event, index, select, opener) => onContext?.(event, shown[index], select, opener);
   if (shown.length > canvasMapThreshold) {
     mountDenseGroupMap(results, {
       groups: shown, positions, links: edges,
       selected: shown.findIndex(group => group.key === draft.selectedGroup),
-      renderDetails, camera: draft.camera ??= {}, directed: draft.kind === 'paper',
+      renderDetails, onContext: context, camera: draft.camera ??= {}, directed: draft.kind === 'paper',
     });
   } else {
     mountNetworkMap(results, renderDetails, {
       revealDetails: !draft.paperTitles,
       wheelZoom: true,
+      onContext: context,
       camera: draft.camera ??= {},
     });
   }
@@ -165,7 +167,7 @@ export function researchGroupsForm(header, draft) {
       <p class="muted">${descriptions[draft.kind]}</p>
       ${button('group-show-all', draft.kind === 'paper' ? 'All papers' : 'All groups', '', 'research-group-kind', `aria-label="${draft.kind === 'paper' ? 'Show all papers' : 'Show all groups'}" aria-pressed="${Boolean(draft.showAll)}"`)}
       <div class="research-group-kinds" role="group" aria-label="Group view">
-        ${[['map', 'Map', 'graph'], ['list', 'List', 'contents']].map(([key, title, glyph]) =>
+        ${[['map', 'Graph', 'graph'], ['list', 'List', 'contents']].map(([key, title, glyph]) =>
           button('group-view', title, glyph, 'research-group-kind', `${value(key)} aria-pressed="${draft.view === key}"`)).join('')}
       </div>
     </div>
