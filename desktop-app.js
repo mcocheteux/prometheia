@@ -203,8 +203,8 @@ function sidebar(collections) {
       `nav-link ${id === state.filter || (id === 'library' && libraryFilter) ? 'active' : ''}`,
       `${value(id)} title="${escape(title)}" aria-label="${escape(name)}" ${id === state.filter ? 'aria-current="page"' : ''}`);
   const views = [
-    ['library','Library','library'], ['research-map','Research map','graph'], ['library-stats','Library stats','stats'], ['inbox','Reading inbox','paper'], ['pdf-search','Search PDFs','search'],
-    ['projects','Research projects','folder'],
+    ['library','Library','library'], ['pdf-search','Search PDFs','search'], ['inbox','Reading inbox','paper'],
+    ['research-map','Research map','graph'], ['projects','Research projects','folder'], ['library-stats','Library stats','stats'],
   ];
   const option = (id, name) =>
     `<option value="${escape(id)}" ${state.filter === id ? 'selected' : ''}>${escape(name)}</option>`;
@@ -300,14 +300,15 @@ function inspector(item) {
   const byId = new Map(state.library.collections.map(folder => [folder.id, folder]));
   const folders = item.collections.map(id => ({ id, path: folderPath(id, byId) })).filter(row => row.path.length);
   return `${panel}
-    <div class="panel-top"><span>Reference details</span><div class="details-actions">${button('star', icon('star', 19), '', `icon-button ${item.starred ? 'starred' : ''}`,
+    <div class="inspector-titlebar"><h2 tabindex="-1">${title}</h2><div class="details-actions">${button('star', icon('star', 19), '', `icon-button ${item.starred ? 'starred' : ''}`,
       `aria-label="Star reference" aria-pressed="${item.starred}"`)}${button('toggle-inspector', '', 'close', 'icon-button details-close',
       'aria-label="Close reference details" title="Close reference details"')}</div></div>
-    <h2 tabindex="-1">${title}</h2><p class="detail-author">${escape(authors(item))}</p>
+    <p class="detail-author">${escape(authors(item))}</p>
     ${item.fields.DOI?.trim() ? '<div class="publication-notices" data-publication-notices aria-live="polite"></div>' : ''}
     <div class="detail-actions">${file ? button('open-file', 'Read paper', 'paper', 'primary', value(file.id)) : ''}
-      ${button('cite', 'Cite', 'cite')}${button('edit', 'Edit', '', 'secondary')}
-      ${button('related-papers', 'Related', 'graph', 'secondary', 'aria-label="Related papers"')}</div>
+      ${button('cite', 'Cite', 'cite', file ? 'secondary' : 'primary')}
+      <div class="detail-utilities">${button('edit', 'Edit', 'edit', 'quiet-action')}
+      ${button('related-papers', 'Related', 'graph', 'quiet-action', 'aria-label="Related papers"')}</div></div>
     ${file ? `<button type="button" class="inspector-preview" data-pdf-preview data-desktop="open-file"
       ${value(file.id)} data-page="1" aria-label="Open PDF page 1">
       <span class="inspector-preview-image" aria-hidden="true">${icon('paper', 21)}</span>
@@ -359,20 +360,20 @@ function libraryView() {
   const heading = state.group?.label || saved?.name || collectionNames.get(state.filter) || ({ recent: 'Recently opened', starred: 'Starred', 'missing-pdfs': 'Missing PDFs', inbox: 'Reading inbox' }[state.filter]) || 'Library';
   const items = special ? [] : visibleReferences();
   const searchLabel = pdf ? 'Search PDF text' : state.filter === 'recent' ? 'Search recently opened' : 'Search your library';
-  const top = `<header class="topbar"><label class="search">${icon('search')}<input id="desktop-query" type="text"
+  const top = `<header class="topbar${pdf ? ' topbar--pdf' : ''}"><label class="search">${icon('search')}<input id="desktop-query" type="text"
       aria-label="${searchLabel}" aria-keyshortcuts="/ Control+K Meta+K"
       placeholder="${searchLabel}" value="${escape(state.query)}"><kbd>/</kbd></label>
-      <div class="top-actions">${button('import', 'Import', 'import')}${button('add', 'Add', 'plus', 'primary')}</div></header>`;
+      ${pdf ? '' : `<div class="top-actions">${button('import', 'Import', 'import')}${button('add', 'Add', 'plus', 'primary')}</div>`}</header>`;
   if (special) {
     const content = pdf ? pdfResults(state, saved, collections) : state.filter === 'duplicates' ? duplicatesView(duplicatePairs(state.library.references)) :
       projectsView(state, attachment => owner(attachment)?.title || 'Source PDF', bibliography.status());
-    return `<div class="shell research-shell">${sidebar(collections)}<main class="workspace">${top}
+    return `<div class="shell research-shell">${sidebar(collections)}<main class="workspace">${pdf ? top : ''}
       ${readerTabs(state.tabs, null)}<div class="workspace-content research-content">${content}</div></main></div>`;
   }
   return `<div class="shell desktop-library">${sidebar(collections)}
     <main class="workspace">${top}
       ${readerTabs(state.tabs, null)}
-      <div class="workspace-content">${referenceList(heading, items, saved)}</div><footer class="workspace-foot">Stored on this device</footer></main>
+      <div class="workspace-content">${referenceList(heading, items, saved)}</div></main>
       ${inspector(items.some(item => item.id === state.selected) ? current() : undefined)}
     </div>`;
 }
@@ -396,7 +397,7 @@ function referenceList(heading, items, saved) {
   const shortcuts = ['library','starred','recent'].includes(state.filter) && !state.group ? libraryShortcuts() : '';
   const plainLibrary = state.filter === 'library' && !state.group && !saved;
   const folder = state.library.collections.find(row => row.id === state.filter);
-  const pageTitle = folderHeading(heading, items.length, folder) || `<div class="page-title${plainLibrary ? ' page-title--library' : ''}"><h1 tabindex="-1">${escape(heading)}</h1><p>${items.length} ${items.length === 1 ? 'reference' : 'references'}</p></div>`;
+  const pageTitle = folderHeading(heading, items.length, folder) || `<div class="page-title${plainLibrary ? ' page-title--library' : ''}"><h1 tabindex="-1">${escape(heading)}</h1>${plainLibrary ? '' : `<p>${items.length} ${items.length === 1 ? 'reference' : 'references'}</p>`}</div>`;
   if (recentView && state.ready && !state.error && !state.query && !items.length) {
     return `${pageTitle}${shortcuts}<section class="empty-library" aria-labelledby="recent-empty-heading">
       <span class="document-icon">${icon('clock', 23)}</span><h2 id="recent-empty-heading">No recently opened papers</h2>
@@ -433,7 +434,7 @@ function referenceList(heading, items, saved) {
         <h2 id="empty-heading">Your library starts here</h2>${quiet(empty)}
         <div class="research-toolbar">${button('import', 'Import from Zotero', 'import', 'primary')}
           ${button('add-pdf', 'Add PDFs', 'paper')}</div></section>`
-        : `<section class="list" aria-label="References"><div class="list-head"><h2>${state.query ? 'Search results' : 'References'}</h2>
+        : `<section class="list" aria-label="References"><div class="list-head"><div class="list-heading"><h2>${state.query ? 'Search results' : 'References'}</h2>${plainLibrary ? `<span class="reference-total">${items.length.toLocaleString()}</span>` : ''}</div>
       <div class="list-controls">
         ${rows.length ? button('toggle-inspector', 'Details', 'paper', 'secondary small-button details-toggle',
           `aria-label="Reference details" aria-keyshortcuts="Control+I Meta+I" aria-expanded="${inspectorOpen}" aria-controls="reference-details"`) : ''}
@@ -4413,6 +4414,7 @@ document.addEventListener('keydown', event => {
   if (command && event.key.toLowerCase() === 'k') {
     event.preventDefault();
     if (state.reader) leaveReader('#desktop-query', false);
+    if (!root.querySelector('#desktop-query')) selectFilter('library');
     const search = root.querySelector('#desktop-query');
     search?.focus();
     search?.select();
@@ -4514,6 +4516,7 @@ document.addEventListener('keydown', event => {
       !event.target.matches('input, textarea, select, [contenteditable]');
     if (slash) {
       event.preventDefault();
+      if (!root.querySelector('#desktop-query')) selectFilter('library');
       root.querySelector('#desktop-query')?.focus();
       return;
     }
