@@ -137,12 +137,12 @@ export function readerView(reader, tabs, deferNoteBodies, annotationsOpen) {
   return `<div class="reader-shell desktop-reader${annotationsOpen ? '' : ' annotations-collapsed'}">
     ${readerTabs(tabs, reader)}
     <div class="reader-chrome"><header class="reader-top">
-      ${button('back', reader.origin?.label || 'Library', 'back', 'secondary reader-back')}
-      <div class="reader-title"><strong>${escape(item.title)}</strong>
+      ${button('back', reader.origin?.label || 'Library', 'back', 'quiet-action reader-back')}
+      <div class="reader-title"><strong title="${escape(item.title)}">${escape(item.title)}</strong>
         ${attachments.length > 1 ? `<select id="reader-attachment" aria-label="PDF attachment" title="${escape(filename(file))}">
           ${attachments.map(attachment => `<option value="${escape(attachment.id)}"
             ${attachment.id === file.id ? 'selected' : ''}>${escape(filename(attachment))}</option>`).join('')}
-        </select>` : `<small>${escape(filename(file))}</small>`}
+        </select>` : ''}
       </div>
       <div class="reader-controls">
         <div class="reader-tools" role="group" aria-label="Document tools">

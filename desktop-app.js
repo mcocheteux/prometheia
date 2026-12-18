@@ -41,7 +41,10 @@ let catalogRevision = 0;
 let githubLookupRevision = 0;
 let savedSearchesOpen = false;
 let inspectorOpen = false;
+const inspectorPreference = 'prometheia.desktop.reference-details';
+let desktopInspectorOpen = localStorage.getItem(inspectorPreference) !== 'false';
 const compactLibrary = matchMedia('(max-width: 940px)');
+const inspectorVisible = () => compactLibrary.matches ? inspectorOpen : desktopInspectorOpen;
 const compactReader = matchMedia('(max-width: 960px), (max-height: 560px)');
 const annotationsPreference = () => readerAnnotationsKey + (compactReader.matches ? '.compact' : '');
 function loadAnnotationsPreference() {
@@ -261,21 +264,17 @@ function sidebar(collections) {
 }
 
 function libraryShortcuts() {
-  const missing = state.library.references.filter(hasMissingPdf).length;
-  return `<div class="library-shortcuts">
-    <div class="library-filters" role="group" aria-label="Reference filters">
-      ${[['library', 'All references'], ['starred', 'Starred', 'star'], ['recent', 'Recently opened', 'clock']]
-        .map(([id, label, glyph]) => button('filter', label, glyph, 'small-button library-filter',
-          `${value(id)} aria-pressed="${id === state.filter && !state.group}"`)).join('')}
-    </div>
-    <details class="library-tools">
-      <summary class="secondary small-button">Library tools${missing ? `<span class="maintenance-count" title="${missing} references with missing PDFs" aria-label="${missing} references with missing PDFs">${missing}</span>` : ''}${icon('right', 13)}</summary>
-      <div class="library-tools-panel">
-        ${button('filter', 'Duplicates<span class="maintenance-count" data-duplicate-count hidden></span>', 'grid', 'nav-link', value('duplicates'))}
-        ${button('filter', `Missing PDFs${missing ? `<span class="maintenance-count">${missing}</span>` : ''}`, 'paper', 'nav-link', value('missing-pdfs'))}
-      </div>
-    </details>
+  return `<div class="library-filters" role="group" aria-label="Reference filters">
+    ${[['library', 'All references'], ['starred', 'Starred', 'star'], ['recent', 'Recently opened', 'clock']]
+      .map(([id, label, glyph]) => button('filter', label, glyph, 'small-button library-filter',
+        `${value(id)} aria-pressed="${id === state.filter && !state.group}"`)).join('')}
   </div>`;
+}
+
+function libraryMaintenanceActions() {
+  const missing = state.library.references.filter(hasMissingPdf).length;
+  return `${button('filter', 'Duplicates<span class="maintenance-count" data-duplicate-count hidden></span>', 'grid', 'nav-link', value('duplicates'))}
+    ${button('filter', `Missing PDFs${missing ? `<span class="maintenance-count">${missing}</span>` : ''}`, 'paper', 'nav-link', value('missing-pdfs'))}`;
 }
 
 function attachmentList(item) {
@@ -296,6 +295,7 @@ function inspector(item) {
   if (!item) return `${panel}<div class="panel-top"><span>Reference details</span></div>${quiet('Select a reference to see its details.')}</aside>`;
   const available = readable(item);
   const file = preferredPdf(item, available);
+  const resumePage = file && (state.tabs.find(tab => tab.file.id === file.id)?.page ?? readingPosition(file.id).page);
   const title = escape(item.title);
   const byId = new Map(state.library.collections.map(folder => [folder.id, folder]));
   const folders = item.collections.map(id => ({ id, path: folderPath(id, byId) })).filter(row => row.path.length);
@@ -305,15 +305,17 @@ function inspector(item) {
       'aria-label="Close reference details" title="Close reference details"')}</div></div>
     <p class="detail-author">${escape(authors(item))}</p>
     ${item.fields.DOI?.trim() ? '<div class="publication-notices" data-publication-notices aria-live="polite"></div>' : ''}
-    <div class="detail-actions">${file ? button('open-file', 'Read paper', 'paper', 'primary', value(file.id)) : ''}
-      ${button('cite', 'Cite', 'cite', file ? 'secondary' : 'primary')}
-      <div class="detail-utilities">${button('edit', 'Edit', 'edit', 'quiet-action')}
-      ${button('related-papers', 'Related', 'graph', 'quiet-action', 'aria-label="Related papers"')}</div></div>
     ${file ? `<button type="button" class="inspector-preview" data-pdf-preview data-desktop="open-file"
-      ${value(file.id)} data-page="1" aria-label="Open PDF page 1">
+      ${value(file.id)} aria-label="Read paper">
       <span class="inspector-preview-image" aria-hidden="true">${icon('paper', 21)}</span>
-      <span class="inspector-preview-label"><strong>First page</strong><small>Open page 1 ${icon('arrow', 14)}</small></span>
+      <span class="inspector-preview-label"><strong>Read paper</strong><small>${resumePage > 1 ? `Resume on page ${resumePage}` : 'Open PDF'}</small></span>
+      ${icon('arrow', 16)}
     </button>` : ''}
+    <div class="detail-actions">
+      ${button('cite', 'Cite', 'cite', file ? 'quiet-action' : 'primary')}
+      ${button('edit', 'Edit', 'edit', 'quiet-action')}
+      ${button('related-papers', 'Related', 'graph', 'quiet-action', 'aria-label="Related papers"')}
+    </div>
     <div class="detail-section"><div class="section-actions"><h3>Publication</h3><span data-github-reference="${escape(item.id)}" hidden></span></div><dl>${[
       ['Journal', journal(item)], ['Date', publicationDate(item)], ['DOI', item.fields.DOI],
       ['PDFs', item.attachments.length ? `${available.length} of ${item.attachments.length} available` : 'None attached'],
@@ -370,7 +372,7 @@ function libraryView() {
     return `<div class="shell research-shell">${sidebar(collections)}<main class="workspace">${pdf ? top : ''}
       ${readerTabs(state.tabs, null)}<div class="workspace-content research-content">${content}</div></main></div>`;
   }
-  return `<div class="shell desktop-library">${sidebar(collections)}
+  return `<div class="shell desktop-library${desktopInspectorOpen ? '' : ' details-collapsed'}">${sidebar(collections)}
     <main class="workspace">${top}
       ${readerTabs(state.tabs, null)}
       <div class="workspace-content">${referenceList(heading, items, saved)}</div></main>
@@ -415,7 +417,7 @@ function referenceList(heading, items, saved) {
     ? 'No missing PDFs.' : folder && !state.query.trim() && !state.group
     ? 'No papers filed directly in this folder.' : state.library.references.length
     ? 'No references found. Try a different search or folder.' : 'Import a Zotero library, add a PDF, or enter a reference.');
-  return `${pageTitle}${shortcuts}
+  return `${pageTitle}
       ${state.group ? `<div class="research-toolbar">
         ${button('research-map-back', 'Back to map', 'back', 'secondary small-button')}
         ${button('group-clear', 'Clear group', 'close', 'secondary small-button')}</div>` : ''}
@@ -423,7 +425,7 @@ function referenceList(heading, items, saved) {
       ${state.query.trim() && !state.group && !recentView ? `<div class="research-toolbar">${saved ? button('remove-search', 'Remove saved search', '', 'secondary', value(saved.id))
         : button('save-search', 'Save search', 'plus', 'secondary')}</div>` : ''}
       ${recentFile ? `<section class="continue">
-        <div class="continue-text"><p>Continue reading</p><h2>${escape(recent.title)}</h2>
+        <div class="continue-text"><p>Continue reading</p><h2 title="${escape(recent.title)}">${escape(recent.title)}</h2>
         <span>${escape(authors(recent) || journal(recent))}</span>
         ${button('open-file', 'Resume reading', 'arrow', 'resume', value(recentFile.id))}</div>
         <button type="button" class="cover-art" data-desktop="open-file" ${value(recentFile.id)} aria-label="Open saved PDF page">
@@ -434,26 +436,27 @@ function referenceList(heading, items, saved) {
         <h2 id="empty-heading">Your library starts here</h2>${quiet(empty)}
         <div class="research-toolbar">${button('import', 'Import from Zotero', 'import', 'primary')}
           ${button('add-pdf', 'Add PDFs', 'paper')}</div></section>`
-        : `<section class="list" aria-label="References"><div class="list-head"><div class="list-heading"><h2>${state.query ? 'Search results' : 'References'}</h2>${plainLibrary ? `<span class="reference-total">${items.length.toLocaleString()}</span>` : ''}</div>
+        : `<section class="list" aria-label="References"><div class="list-head${shortcuts ? ' has-library-filters' : ''}"><div class="list-heading"><h2>${state.query ? 'Search results' : 'References'}</h2>${plainLibrary && !pageControls ? `<span class="reference-total">${items.length.toLocaleString()} references</span>` : ''}${shortcuts}</div>
       <div class="list-controls">
-        ${rows.length ? button('toggle-inspector', 'Details', 'paper', 'secondary small-button details-toggle',
-          `aria-label="Reference details" aria-keyshortcuts="Control+I Meta+I" aria-expanded="${inspectorOpen}" aria-controls="reference-details"`) : ''}
         ${pageControls}
-        ${!selecting && (canBrowseGroups || items.some(isBibliographyReference)) ? `<details class="library-tools reference-tools">
-          <summary class="secondary small-button">Reference actions${icon('right', 13)}</summary>
+        ${!selecting && (shortcuts || canBrowseGroups || items.some(isBibliographyReference)) ? `<details class="library-tools reference-tools">
+          <summary class="secondary small-button" aria-label="Reference actions" title="Reference actions">${icon('more', 17)} Actions</summary>
           <div class="library-tools-panel">
             ${canBrowseGroups ? button('group-browse', 'Explore groups', 'graph', 'nav-link') : ''}
             ${items.some(isBibliographyReference) ? button('export-bibliography', 'Export references', 'import', 'nav-link',
               value(saved || !state.query.trim() ? heading : 'Search results')) : ''}
+            ${shortcuts ? `${canBrowseGroups || items.some(isBibliographyReference) ? '<hr class="menu-divider">' : ''}${libraryMaintenanceActions()}` : ''}
           </div>
         </details>` : ''}
         ${selecting || items.length ? button('toggle-selection', selecting ? 'Done' : 'Select', selecting ? '' : 'check', 'secondary small-button',
           `aria-pressed="${selecting}"`) : ''}
-        <label class="sort"><span>Sort by</span><select id="desktop-sort">
+        <label class="sort"><select aria-label="Sort references" id="desktop-sort">
           ${recentView ? `<option value="recent" ${sort === 'recent' ? 'selected' : ''}>Last opened</option>` : ''}
           <option value="year" ${sort === 'year' ? 'selected' : ''}>${recentView ? 'Publication year' : 'Newest'}</option>
           <option value="title" ${sort === 'title' ? 'selected' : ''}>Title A–Z</option>
         </select></label>
+        ${rows.length ? button('toggle-inspector', '<span>Details</span>', 'panel', 'secondary small-button details-toggle',
+          `aria-label="Reference details" title="${inspectorVisible() ? 'Hide' : 'Show'} reference details · Ctrl+I" aria-keyshortcuts="Control+I Meta+I" aria-expanded="${inspectorVisible()}" aria-controls="reference-details"`) : ''}
       </div></div>
       ${selecting ? `<div class="reference-selection">
         <label><input id="select-results" type="checkbox">Select all results</label>
@@ -529,22 +532,25 @@ function toggleInspector() {
   const heading = panel?.querySelector('h2');
   if (!heading) return;
   if (!compactLibrary.matches) {
-    heading.focus();
+    desktopInspectorOpen = !desktopInspectorOpen;
+    localStorage.setItem(inspectorPreference, String(desktopInspectorOpen));
+    render(desktopInspectorOpen ? '#reference-details h2' : '.paper-row.selected');
     return;
   }
   inspectorOpen = !inspectorOpen;
   panel.classList.toggle('is-open', inspectorOpen);
   const trigger = root.querySelector('.details-toggle');
   trigger?.setAttribute('aria-expanded', String(inspectorOpen));
+  trigger?.setAttribute('title', `${inspectorOpen ? 'Hide' : 'Show'} reference details · Ctrl+I`);
   const focus = inspectorOpen ? heading : root.querySelector('.paper-row.selected') || trigger;
   focus?.focus();
 }
 
 compactLibrary.addEventListener('change', () => {
-  if (compactLibrary.matches || !inspectorOpen) return;
-  inspectorOpen = false;
-  root.querySelector('#reference-details')?.classList.remove('is-open');
-  root.querySelector('.details-toggle')?.setAttribute('aria-expanded', 'false');
+  if (!compactLibrary.matches) inspectorOpen = false;
+  root.querySelector('#reference-details')?.classList.toggle('is-open', inspectorOpen);
+  root.querySelector('.details-toggle')?.setAttribute('aria-expanded', String(inspectorVisible()));
+  root.querySelector('.details-toggle')?.setAttribute('title', `${inspectorVisible() ? 'Hide' : 'Show'} reference details · Ctrl+I`);
 });
 
 async function openReferencePdf(id) {
@@ -4476,7 +4482,8 @@ document.addEventListener('keydown', event => {
   }
   if (readerPageKey(event)) return;
   if (!state.reader) {
-    if (event.key === 'Escape' && inspectorOpen && compactLibrary.matches && root.querySelector('#reference-details.is-open')) {
+    if (event.key === 'Escape' && inspectorVisible() && (compactLibrary.matches
+      ? root.querySelector('#reference-details.is-open') : event.target.closest?.('#reference-details'))) {
       event.preventDefault();
       toggleInspector();
       return;

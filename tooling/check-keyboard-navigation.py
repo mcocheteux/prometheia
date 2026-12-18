@@ -209,7 +209,7 @@ def check_contents(browser, url, width):
 
     page.get_by_role("button", name="Library", exact=True).click()
     details = page.get_by_role("button", name="Reference details", exact=True)
-    if details.is_visible():
+    if details.get_attribute("aria-expanded") == "false":
         details.press("Enter")
     page.get_by_role("button", name="Method appendix", exact=True).click()
     page.wait_for_function("window.pdfLoads.length === 2")
@@ -543,7 +543,7 @@ def check_group_map(browser, url, width, height):
       };
     """)
     page.goto(url)
-    page.get_by_text("Reference actions", exact=True).click()
+    page.locator(".reference-tools > summary").click()
     page.get_by_role("button", name="Explore groups").click()
     expect(page.get_by_role("heading", name="Research map")).to_be_visible()
     graph = page.get_by_role("region", name="Research group map")
@@ -701,7 +701,7 @@ def check_full_group_map(browser, url, width):
       };
     """)
     page.goto(url)
-    page.get_by_text("Reference actions", exact=True).click()
+    page.locator(".reference-tools > summary").click()
     page.get_by_role("button", name="Explore groups").click()
     graph = page.get_by_role("region", name="Research group map")
     nodes = graph.locator('[data-map-node]')
@@ -982,6 +982,11 @@ def check_library_pdf_preview(browser, url):
     page.goto(url)
     rows = page.locator(".paper-row")
     expect(rows).to_have_count(3)
+    selected = page.locator(".paper-row.selected")
+    assert selected.evaluate("row => getComputedStyle(row, '::after').display === 'none'")
+    assert selected.evaluate("row => getComputedStyle(row).borderTopColor === 'rgba(0, 0, 0, 0)'")
+    rows.nth(1).click()
+    assert rows.nth(0).evaluate("row => getComputedStyle(row, '::after').display === 'none'")
     # Browse two rows before the debounce expires.
     page.evaluate("""() => {
         document.querySelector('.paper-row[data-value="alternate"]').click();
@@ -991,7 +996,7 @@ def check_library_pdf_preview(browser, url):
     assert page.evaluate("window.previewLoads") == ["pdf"]
     missing = page.locator('.paper-row[data-value="missing"]')
     missing.click()
-    preview = page.get_by_role("button", name="Open PDF page 1")
+    preview = page.get_by_role("button", name="Read paper")
     expect(preview).to_have_count(0)
     page.evaluate("window.finishPreviewSource()")
     expect(previous := page.locator('.paper-row[data-value="ref"]')).to_be_visible()
@@ -1011,8 +1016,9 @@ def check_library_pdf_preview(browser, url):
     rendered = page.locator('.pdf-page[data-painted="true"]')
     expect(rendered).to_have_attribute("data-page", "2")
     page.get_by_role("button", name="Library", exact=True).click()
+    expect(preview).to_have_count(1)
     preview.click()
-    expect(rendered).to_have_attribute("data-page", "1")
+    expect(rendered).to_have_attribute("data-page", "2")
     assert page.evaluate("window.pdfLoads") == ["pdf"]
     page.close()
 
@@ -1129,6 +1135,33 @@ def check_compact_library(browser, url):
     page.close()
 
 
+def check_desktop_inspector_preference(browser, url):
+    page = browser.new_page(viewport={"width": 1360, "height": 800})
+    page.add_init_script(FIXTURE)
+    page.goto(url)
+    panel = page.get_by_role("complementary", name="Reference details")
+    toggle = page.get_by_role("button", name="Reference details", exact=True)
+    expect(panel).to_be_visible()
+    initial_width = page.locator(".workspace").bounding_box()["width"]
+    toggle.click()
+    expect(panel).to_be_hidden()
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    assert page.locator(".workspace").bounding_box()["width"] > initial_width + 250
+    page.reload()
+    expect(panel).to_be_hidden()
+    page.keyboard.press("Control+i")
+    expect(panel).to_be_visible()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    expect(panel.get_by_role("heading", name="Calibration study")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    expect(page.locator(".paper-row.selected")).to_be_focused()
+    page.locator(".reference-tools > summary").click()
+    expect(page.get_by_role("button", name="Duplicates")).to_be_visible()
+    expect(page.get_by_role("button", name="Missing PDFs")).to_be_visible()
+    page.close()
+
+
 def check_persistent_citation_key(browser, url):
     page = browser.new_page(viewport={"width": 1180, "height": 780})
     page.add_init_script(FIXTURE + """
@@ -1177,7 +1210,7 @@ def check_persistent_citation_key(browser, url):
     form.get_by_text('Citation key & export', exact=True).click()
     expect(key).to_have_value('Lovelace-optics')
     page.keyboard.press('Escape')
-    page.get_by_text('Reference actions', exact=True).click()
+    page.locator(".reference-tools > summary").click()
     page.get_by_role('button', name='Export references', exact=True).click()
     page.get_by_role('button', name='Export', exact=True).click()
     page.wait_for_function("window.writing.exports[0]?.includes('{Lovelace-optics,')")
@@ -2125,6 +2158,8 @@ def main():
         check_continue_reading_preview(browser, url)
         print("Continue reading previews passed the saved page, fallback, and shared thumbnail checks")
         check_compact_library(browser, url)
+        check_desktop_inspector_preference(browser, url)
+        print("Desktop inspector collapse, persistent preference and consolidated actions passed")
         print("Compact library passed visible rows, partial attachments, and details drawer keyboard navigation")
         check_persistent_citation_key(browser, url)
         print("Saved citation keys passed collision checking, reload, copy, export, and linked BibTeX")
@@ -2338,7 +2373,7 @@ def main():
             main_tab = page.get_by_role("button", name="calibration.pdf", exact=True)
             expect(main_tab).to_be_visible()
             details = page.get_by_role("button", name="Reference details", exact=True)
-            if details.is_visible():
+            if details.get_attribute("aria-expanded") == "false":
                 details.press("Enter")
             page.get_by_role("button", name="Method appendix", exact=True).click()
             page.wait_for_function("window.pdfLoads.length === 2")
