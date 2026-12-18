@@ -8,6 +8,9 @@ benchmark/target/
 !.env.example
 __pycache__/
 .impeccable/shots/
+.impeccable/config.local.json
+.impeccable/hook.cache.json
+.agents/skills/impeccable/
 /verification/
 
 node_modules/

@@ -1,0 +1,519 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-18T10:15:29.444527+00:00",
+  "title": "Design System: Prometheia",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Cobalt",
+        "canonical": "#2448df",
+        "tonalRamp": [
+          "#010133",
+          "#06116b",
+          "#142ca8",
+          "#274de4",
+          "#517eff",
+          "#90affa",
+          "#c2d4fd",
+          "#e8effe"
+        ]
+      },
+      "accent-strong": {
+        "role": "primary",
+        "displayName": "Cobalt emphasis",
+        "canonical": "#1d38b4",
+        "tonalRamp": [
+          "#01042d",
+          "#091860",
+          "#1b3499",
+          "#3154d1",
+          "#567ff9",
+          "#8faefd",
+          "#c1d4ff",
+          "#e8eefe"
+        ]
+      },
+      "tint": {
+        "role": "primary",
+        "displayName": "Accent tint",
+        "canonical": "#eaf0ff",
+        "tonalRamp": [
+          "#0a0b0f",
+          "#21242b",
+          "#3e424c",
+          "#5e6370",
+          "#848996",
+          "#adb1bc",
+          "#d1d4db",
+          "#edeef2"
+        ]
+      },
+      "selected": {
+        "role": "primary",
+        "displayName": "Selected navigation",
+        "canonical": "#dde6ff",
+        "tonalRamp": [
+          "#090b12",
+          "#20242f",
+          "#3c4253",
+          "#5b6378",
+          "#81899e",
+          "#aab1c3",
+          "#d0d4e0",
+          "#eceef4"
+        ]
+      },
+      "focus-ring": {
+        "role": "primary",
+        "displayName": "Focus cobalt",
+        "canonical": "#2448df",
+        "tonalRamp": [
+          "#010133",
+          "#06116b",
+          "#142ca8",
+          "#274de4",
+          "#517eff",
+          "#90affa",
+          "#c2d4fd",
+          "#e8effe"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#141622",
+        "tonalRamp": [
+          "#0a0b0f",
+          "#22232c",
+          "#3f424e",
+          "#5f6271",
+          "#858897",
+          "#aeb0bd",
+          "#d2d4dc",
+          "#edeef2"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Slate",
+        "canonical": "#555d70",
+        "tonalRamp": [
+          "#090b11",
+          "#1f242e",
+          "#3c4251",
+          "#5b6376",
+          "#81899c",
+          "#aab1c1",
+          "#cfd4df",
+          "#eceef4"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Paper white",
+        "canonical": "#fff",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#242424",
+          "#424242",
+          "#636363",
+          "#898989",
+          "#b1b1b1",
+          "#d4d4d4",
+          "#eeeeee"
+        ]
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Workspace canvas",
+        "canonical": "#f7f8fb",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#232425",
+          "#424244",
+          "#626366",
+          "#88898b",
+          "#b0b1b3",
+          "#d4d4d5",
+          "#eeeeef"
+        ]
+      },
+      "inset": {
+        "role": "neutral",
+        "displayName": "Inset blue-gray",
+        "canonical": "#f0f2f7",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#232426",
+          "#414246",
+          "#616367",
+          "#87898d",
+          "#afb1b4",
+          "#d3d4d6",
+          "#eeeef0"
+        ]
+      },
+      "sidebar": {
+        "role": "neutral",
+        "displayName": "Navigation surface",
+        "canonical": "#f0f2f8",
+        "tonalRamp": [
+          "#0b0b0d",
+          "#232427",
+          "#414246",
+          "#616368",
+          "#87898e",
+          "#afb1b5",
+          "#d3d4d7",
+          "#eeeef0"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Fine divider",
+        "canonical": "#e6e9f1",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232428",
+          "#404248",
+          "#61636a",
+          "#868990",
+          "#afb1b7",
+          "#d3d4d8",
+          "#eeeef0"
+        ]
+      },
+      "control-line": {
+        "role": "neutral",
+        "displayName": "Control border",
+        "canonical": "#b6c4df",
+        "tonalRamp": [
+          "#080b13",
+          "#1d2431",
+          "#394255",
+          "#57637b",
+          "#7d89a1",
+          "#a7b1c5",
+          "#cdd4e2",
+          "#ebeff5"
+        ]
+      },
+      "warm-bg": {
+        "role": "tertiary",
+        "displayName": "Annotation amber",
+        "canonical": "#fff3da",
+        "tonalRamp": [
+          "#0e0b05",
+          "#292317",
+          "#4a4130",
+          "#6c624c",
+          "#928873",
+          "#b9b09f",
+          "#d9d4c8",
+          "#f1eee8"
+        ]
+      },
+      "warm-ink": {
+        "role": "tertiary",
+        "displayName": "Annotation text",
+        "canonical": "#655234",
+        "tonalRamp": [
+          "#100a03",
+          "#2d2211",
+          "#4f4027",
+          "#736042",
+          "#9a8668",
+          "#bfaf96",
+          "#ddd3c2",
+          "#f3eee6"
+        ]
+      },
+      "danger-bg": {
+        "role": "error",
+        "displayName": "Error background",
+        "canonical": "#fae7e4",
+        "tonalRamp": [
+          "#0f0a09",
+          "#2a2220",
+          "#4c3f3d",
+          "#6f5f5c",
+          "#958582",
+          "#bbaeab",
+          "#dbd2d0",
+          "#f2edec"
+        ]
+      },
+      "danger-ink": {
+        "role": "error",
+        "displayName": "Error text",
+        "canonical": "#983333",
+        "tonalRamp": [
+          "#1e0102",
+          "#460b0d",
+          "#742122",
+          "#a23d3b",
+          "#cb6762",
+          "#eb9792",
+          "#fdc4bf",
+          "#fee9e7"
+        ]
+      },
+      "positive-bg": {
+        "role": "success",
+        "displayName": "Success background",
+        "canonical": "#e1f4eb",
+        "tonalRamp": [
+          "#080c0a",
+          "#1d2622",
+          "#394640",
+          "#576860",
+          "#7d8e86",
+          "#a7b5ae",
+          "#ced7d2",
+          "#ebf0ed"
+        ]
+      },
+      "positive-ink": {
+        "role": "success",
+        "displayName": "Success text",
+        "canonical": "#195e4f",
+        "tonalRamp": [
+          "#000f0a",
+          "#032b23",
+          "#154d41",
+          "#2f7161",
+          "#5a9787",
+          "#8dbdaf",
+          "#bddcd3",
+          "#e3f2ee"
+        ]
+      },
+      "graph-line": {
+        "role": "neutral",
+        "displayName": "Relationship line",
+        "canonical": "#7e8faf",
+        "tonalRamp": [
+          "#070b14",
+          "#1b2435",
+          "#36425a",
+          "#546381",
+          "#7a8aa8",
+          "#a4b2cb",
+          "#cbd5e6",
+          "#eaeff7"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "page-heading": {
+        "displayName": "Page Heading",
+        "purpose": "Workspace headings where needed."
+      },
+      "map-heading": {
+        "displayName": "Map Heading",
+        "purpose": "Compact research map heading."
+      },
+      "continue-title": {
+        "displayName": "Continue Title",
+        "purpose": "Only the Continue reading title."
+      },
+      "reference-title": {
+        "displayName": "Reference Title",
+        "purpose": "Title hierarchy in library rows."
+      },
+      "inspector-title": {
+        "displayName": "Inspector Title",
+        "purpose": "Selected paper heading in the inspector."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Help and descriptive text."
+      },
+      "navigation": {
+        "displayName": "Navigation",
+        "purpose": "Sidebar destinations and folder links."
+      },
+      "button": {
+        "displayName": "Button",
+        "purpose": "Shared primary and secondary actions."
+      },
+      "metadata": {
+        "displayName": "Metadata",
+        "purpose": "Muted reference details and tabular values."
+      },
+      "reader-tab": {
+        "displayName": "Reader Tab",
+        "purpose": "Open PDF tabs."
+      },
+      "technical": {
+        "displayName": "Technical",
+        "purpose": "Configuration and capture links."
+      }
+    },
+    "shadows": [
+      {
+        "name": "preview",
+        "value": "9px 12px 24px var(--shadow)",
+        "purpose": "Tilted PDF preview"
+      },
+      {
+        "name": "dialog",
+        "value": "0 25px 65px var(--shadow)",
+        "purpose": "Modal dialog"
+      },
+      {
+        "name": "inspector-drawer",
+        "value": "-8px 0 32px var(--shadow)",
+        "purpose": "Compact inspector drawer"
+      },
+      {
+        "name": "toast",
+        "value": "0 7px 20px #202a4929",
+        "purpose": "Toast"
+      }
+    ],
+    "motion": [
+      {
+        "name": "reading-preview",
+        "value": "190ms cubic-bezier(.2,.8,.2,1)",
+        "purpose": "Continue reading preview hover"
+      },
+      {
+        "name": "map",
+        "value": "160ms ease",
+        "purpose": "Small-map markers and edges"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact-desktop",
+        "value": "1150px"
+      },
+      {
+        "name": "map-details",
+        "value": "1050px"
+      },
+      {
+        "name": "compact-navigation",
+        "value": "940px"
+      },
+      {
+        "name": "single-column",
+        "value": "680px"
+      },
+      {
+        "name": "compact-map",
+        "value": "520px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary action",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Commit the current workspace action.",
+      "html": "<button class=\"ds-primary\">Save access</button>",
+      "css": ".ds-primary{font-family:\"DM Sans\",system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:39px;padding:0 13px;border:1px solid transparent;border-radius:10px;font-size:.85rem;font-weight:680;background:#2448df;color:white;cursor:pointer}.ds-primary:hover{background:#1d38b4;color:white}.ds-primary:focus-visible{outline:2px solid #2448df;outline-offset:3px}.ds-primary:active{background:#1d38b4}.ds-primary:disabled{opacity:.48;cursor:default}"
+    },
+    {
+      "name": "Secondary action",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Supporting actions and navigation.",
+      "html": "<button class=\"ds-secondary\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6\"/></svg>View papers</button>",
+      "css": ".ds-secondary{font-family:\"DM Sans\",system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:39px;padding:0 13px;border:1px solid transparent;border-radius:10px;font-size:.85rem;font-weight:680;background:#f0f2f7;color:#141622;cursor:pointer}.ds-secondary:hover{background:#eaf0ff;color:#1d38b4}.ds-secondary:focus-visible{outline:2px solid #2448df;outline-offset:3px}.ds-secondary:active{background:#eaf0ff}.ds-secondary:disabled{opacity:.48;cursor:default}"
+    },
+    {
+      "name": "Search field",
+      "kind": "input",
+      "refersTo": "search-field",
+      "description": "Find references, passages or groups.",
+      "html": "<label class=\"ds-search\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"10.5\" cy=\"10.5\" r=\"5.5\"/><path d=\"m15 15 4 4\"/></svg><input aria-label=\"Search your library\" placeholder=\"Search your library\"></label>",
+      "css": ".ds-search{font-family:\"DM Sans\",system-ui,sans-serif;display:flex;align-items:center;gap:8px;height:39px;padding:0 9px 0 11px;border:1px solid transparent;border-radius:10px;background:#f0f2f7;color:#555d70}.ds-search input{border:0;background:transparent;outline:0;min-width:0;width:100%;font:inherit;font-size:.87rem;color:#141622}.ds-search input::placeholder{color:#555d70}.ds-search:hover{border-color:#e6e9f1}.ds-search:focus-within{background:#fff;border-color:#9babff}"
+    },
+    {
+      "name": "Selected navigation",
+      "kind": "nav",
+      "refersTo": "nav-link-active",
+      "description": "Primary sidebar navigation state.",
+      "html": "<button class=\"ds-nav\" aria-pressed=\"true\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"6\" cy=\"12\" r=\"2.5\"/><circle cx=\"18\" cy=\"6\" r=\"2.5\"/><circle cx=\"18\" cy=\"18\" r=\"2.5\"/><path d=\"m8.3 10.9 7.4-3.8m-7.4 6 7.4 3.8\"/></svg>Research map</button>",
+      "css": ".ds-nav{font-family:\"DM Sans\",system-ui,sans-serif;display:flex;align-items:center;gap:10px;width:100%;min-height:41px;padding:7px 10px;border:0;border-radius:10px;background:#dde6ff;color:#1d38b4;font-size:.87rem;font-weight:700;text-align:left;cursor:pointer}.ds-nav:hover{background:#e6eaf5}.ds-nav:focus-visible{outline:2px solid #2448df;outline-offset:3px}.ds-nav:active{background:#eaf0ff}"
+    },
+    {
+      "name": "Selected paper row",
+      "kind": "custom",
+      "refersTo": "reference-row-selected",
+      "description": "Title and publication metadata lead a selected reference.",
+      "html": "<button class=\"ds-paper\"><span class=\"ds-file\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6\"/></svg></span><span class=\"ds-paper-text\"><strong>Camera calibration under changing viewpoints</strong><small>Martin et al. · Optical Systems Research · 2026</small></span><span class=\"ds-format\">PDF</span></button>",
+      "css": ".ds-paper{font-family:\"DM Sans\",system-ui,sans-serif;display:grid;grid-template-columns:39px minmax(0,1fr) auto;align-items:center;width:100%;min-height:58px;padding:6px 10px;background:#eaf0ff;border:1px solid #dce5ff;border-radius:9px;color:#141622;text-align:left;cursor:pointer}.ds-file{display:grid;place-items:center;width:29px;height:34px;background:#f9fbff;border-radius:8px;color:#1d38b4}.ds-paper-text{min-width:0;padding-right:8px}.ds-paper-text strong,.ds-paper-text small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ds-paper-text strong{font-size:.9rem;font-weight:670;line-height:1.37}.ds-paper-text small{font-size:.76rem;color:#555d70}.ds-format{padding:3px 5px;border-radius:5px;background:#f0f2f7;color:#555d70;font-size:.66rem;font-weight:700}.ds-paper:hover{background:#f7f8fb}.ds-paper:focus-visible{outline:2px solid #2448df;outline-offset:3px}.ds-paper:active{background:#dde6ff}"
+    },
+    {
+      "name": "Continue reading",
+      "kind": "card",
+      "refersTo": "continue-reading",
+      "description": "The signature reading card uses theme rays and editorial title typography.",
+      "html": "<article class=\"ds-continue\"><p>Continue reading</p><h2>Camera calibration under changing viewpoints</h2><span>Martin et al.</span><button class=\"ds-resume\">Resume reading →</button></article>",
+      "css": ".ds-continue{font-family:\"DM Sans\",system-ui,sans-serif;min-height:167px;padding:17px 19px;border:1px solid #dce5ff;border-radius:17px;background:linear-gradient(90deg,#f3f6ff 28%,transparent 86%),repeating-conic-gradient(from 224deg at 88% 110%,#385eac29 0deg 1deg,transparent 1deg 13deg),radial-gradient(ellipse at 88% 100%, #d8e2ff, #ecf1ff 66%, #f3f6ff);color:#141622}.ds-continue p{margin:0;color:#1d38b4;font-size:.78rem;font-weight:680}.ds-continue h2{margin:5px 0 4px;font-family:\"DM Serif Text\",Georgia,serif;font-weight:400;font-size:clamp(1.3rem,2.45vw,2.05rem);line-height:1.04;letter-spacing:-.025em}.ds-continue span{color:#4b5680;font-size:.8rem}.ds-resume{display:block;margin-top:10px;min-height:33px;padding:0 13px;border:0;border-radius:10px;background:#fff;color:#1d38b4;font:680 .85rem \"DM Sans\",system-ui,sans-serif;cursor:pointer}.ds-resume:hover,.ds-resume:active{background:#eaf0ff}.ds-resume:focus-visible{outline:2px solid #2448df;outline-offset:3px}"
+    },
+    {
+      "name": "Reader tab",
+      "kind": "custom",
+      "refersTo": "reader-tab",
+      "description": "Compact active document tab.",
+      "html": "<button class=\"ds-tab\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6\"/></svg>calibration.pdf</button>",
+      "css": ".ds-tab{font-family:\"DM Sans\",system-ui,sans-serif;display:inline-flex;align-items:center;gap:6px;max-width:226px;padding:5px 4px 5px 8px;border:1px solid #dce5ff;border-radius:9px;background:#fff;color:#1d38b4;font-size:.79rem;font-weight:600;cursor:pointer}.ds-tab:hover,.ds-tab:active{background:#eaf0ff}.ds-tab:focus-visible{outline:2px solid #2448df;outline-offset:3px}"
+    },
+    {
+      "name": "Agent access switch",
+      "kind": "input",
+      "refersTo": "settings-switch",
+      "description": "Permission with an explicit label and binary state.",
+      "html": "<label class=\"ds-switch\"><span>Allow agent access<small>Read papers in shared collections.</small></span><input type=\"checkbox\" checked aria-label=\"Allow agent access\"></label>",
+      "css": ".ds-switch{font-family:\"DM Sans\",system-ui,sans-serif;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 2px;font-size:.9rem;color:#141622;cursor:pointer}.ds-switch small{display:block;margin-top:2px;color:#555d70;font-size:.79rem;line-height:1.4}.ds-switch input{appearance:none;display:flex;align-items:center;flex:0 0 42px;width:42px;height:24px;padding:2px;border:1px solid #555d70;border-radius:999px;background:#fff;color:#555d70;cursor:inherit}.ds-switch input::before{content:\"\";width:18px;height:18px;border-radius:50%;background:currentColor}.ds-switch input:checked{justify-content:flex-end;background:#2448df;border-color:#2448df;color:white}.ds-switch input:focus-visible{outline:2px solid #2448df;outline-offset:3px}.ds-switch input:disabled{opacity:.5;cursor:default}"
+    },
+    {
+      "name": "Annotation entry",
+      "kind": "card",
+      "refersTo": "annotation-entry",
+      "description": "Warm annotation text with its PDF page.",
+      "html": "<button class=\"ds-note\">Report uncertainty across the full sequence.<small>Page 1</small></button>",
+      "css": ".ds-note{font-family:\"DM Sans\",system-ui,sans-serif;width:100%;padding:9px;border:0;border-radius:9px;background:#fff3da;color:#141622;text-align:left;line-height:1.42;cursor:pointer}.ds-note small{display:block;margin-top:4px;color:#655234;font-size:.79rem}.ds-note:hover,.ds-note:active{background:#ffebc5}.ds-note:focus-visible{outline:2px solid #2448df;outline-offset:3px}"
+    },
+    {
+      "name": "Research map node",
+      "kind": "custom",
+      "refersTo": "research-map",
+      "description": "Node size encodes group paper count; cobalt indicates selection.",
+      "html": "<div class=\"ds-map\"><button class=\"ds-node\" aria-pressed=\"true\"><span class=\"ds-marker\"></span><span class=\"ds-label\">Camera calibration</span></button></div>",
+      "css": ".ds-map{font-family:\"DM Sans\",system-ui,sans-serif;position:relative;display:grid;place-items:center;height:145px;border:1px solid #e6e9f1;border-radius:12px;background:#f7f8fb}.ds-node{display:grid;place-items:center;gap:5px;border:0;background:transparent;color:#1d38b4;cursor:pointer}.ds-marker{width:27px;height:27px;border:1px solid #1d38b4;border-radius:50%;background:#2448df}.ds-node[aria-pressed=\"true\"] .ds-marker{background:#1d38b4;box-shadow:0 0 0 5px #eaf0ff}.ds-label{font-size:.74rem;font-weight:600}.ds-node:hover .ds-marker,.ds-node:active .ds-marker{background:#1d38b4}.ds-node:focus-visible{outline:2px solid #2448df;outline-offset:3px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "A quiet research workspace",
+    "overview": "Prometheia is a light, content-first research workspace. The reference title, document page, or import decision leads each surface. Pale blue-gray sets navigation apart from the white library, and cobalt identifies the current action and selected item.\n\nThe established visual direction takes inspiration from modern Revolut and Apple interfaces: restrained chrome, clear hierarchy, and generous room for the research itself. The angular Prometheus torch mark and deep purple app icon identify the product in launchers; the in-app sidebar starts directly with Library. Dark and sepia adapt the same roles and components.",
+    "keyCharacteristics": [
+      "DM Sans throughout the workspace; DM Serif Text on the Continue reading title.",
+      "Thin dividers, tonal surfaces, compact controls, and one prominent action per task.",
+      "Document-first reading, quiet metadata, and direct access to sources and annotations.",
+      "Theme-aware selection and research maps with bounded rendering, meaningful connections, and readable labels."
+    ],
+    "rules": [],
+    "dos": [
+      "Do use semantic CSS variables in style.css for every theme-aware surface, text color, focus ring, state, and graph color.",
+      "Do use the shared button, search, navigation, field, dialog, and list patterns before introducing a component variant.",
+      "Do keep the Library sidebar anchored around primary destinations, with the folder tree independently scrollable and Settings at the bottom.",
+      "Do let the document title and physical PDF page lead the reader, and reserve warm annotation colors for excerpts and highlights.",
+      "Do use the Continue reading sunburst and tilted PDF preview as the signature reading feature across all themes.",
+      "Do keep dense map nodes on a viewport-sized canvas and defer labels until selection or zoom; preserve the list and search paths.",
+      "Do test keyboard focus, reduced motion, narrow windows, and light, dark, and sepia themes."
+    ],
+    "donts": [
+      "Don't add a repeated Library title or product logo above the sidebar navigation.",
+      "Don't hard-code light-theme colors on interactive components that also appear in dark or sepia.",
+      "Don't use decorative backgrounds, badges, cards, or large headings that consume research space.",
+      "Don't render an artificial graph connection or label a sampled overlap as a full-membership relationship."
+    ]
+  }
+}
