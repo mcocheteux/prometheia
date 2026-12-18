@@ -4649,7 +4649,7 @@ dialog.addEventListener('close', () => {
   if (state.dialog === 'edit') state.editDraft = null;
   if (state.dialog === 'export') state.exportDraft = null;
   if (state.dialog === 'bibliography' && state.filter === 'projects') render();
-  if (!root.contains(document.activeElement)) restoreFocus(root, dialogOpener, workspaceFocus);
+  if (!root.contains(document.activeElement) && !readingUndo.contains(document.activeElement)) restoreFocus(root, dialogOpener, workspaceFocus);
   dialogOpener = null;
   desktopIntents.resume();
   refreshAgentNotes().catch(reportError);
