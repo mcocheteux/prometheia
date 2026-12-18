@@ -1284,6 +1284,22 @@ impl Library {
         self.snapshot_with_note_bodies(false)
     }
 
+    pub fn reference_fields(&self, reference: &str) -> Result<BTreeMap<String, String>> {
+        let db = self.connect()?;
+        let mut statement = db.prepare(
+            "SELECT fields FROM refs WHERE id=?1 OR id IN
+             (SELECT alias FROM merged_refs WHERE keeper=?1)
+             ORDER BY (id=?1), id DESC",
+        )?;
+        let mut rows = statement.query([reference])?;
+        let mut fields = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let item_fields: BTreeMap<String, String> = column_json(row, 0)?;
+            fields.extend(item_fields);
+        }
+        Ok(fields)
+    }
+
     pub fn note_bodies(&self, reference: &str) -> Result<Vec<NoteBody>> {
         let db = self.connect()?;
         let mut statement = db.prepare(

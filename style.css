@@ -450,21 +450,8 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 .pdf-index-progress progress { width: clamp(72px, 20vw, 180px); height: 8px; accent-color: var(--accent); }
-.reference-selection {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  padding: 8px 10px;
-  margin-bottom: 5px;
-  border-radius: 9px;
-  background: var(--inset);
-  font-size: .79rem;
-}
-.reference-selection label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
-.reference-selection input, .reference-choice input { accent-color: var(--accent); margin: 0; }
-.reference-selection [role="status"] { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 650; }
-.reference-selection-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
+.reference-choice input { accent-color: var(--accent); margin: 0; }
+.selection-count { color: var(--accent-strong); font-size: .79rem; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .reference-choice { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; }
 .reference-choice input { justify-self: center; }
 .table-label.selection-table-label { padding-inline-start: 41px; }
@@ -524,6 +511,10 @@ kbd {
   font-size: .75rem;
   font-weight: 620;
 }
+.table-label button { display: inline-flex; align-items: center; gap: 3px; justify-self: start; padding: 0; color: inherit; font: inherit; white-space: nowrap; }
+.table-label button span { opacity: .55; }
+.table-label button[aria-pressed="true"], .table-label button:hover { color: var(--accent-strong); }
+.table-label button[aria-pressed="true"] span { opacity: 1; }
 .paper-row {
   position: relative;
   display: grid;
@@ -604,11 +595,8 @@ kbd {
   }
 }
 .details-actions .details-close { display: none; }
-.workspace .details-toggle[aria-expanded="true"] { color: var(--accent-strong); background: var(--tint); }
 @media (min-width: 941px) {
-  .list-controls .details-toggle { padding-inline: 8px; }
-  .details-toggle span { display: none; }
-  .desktop-library.details-collapsed > .inspector { display: none; }
+  .desktop-library.details-empty > .inspector { display: none; }
 }
 .details-actions { display: flex; gap: 5px; }
 .panel-top {
@@ -631,6 +619,7 @@ kbd {
 .inspector-titlebar .details-actions { float: right; float: inline-end; margin-inline-start: 6px; margin-block-end: 2px; }
 .inspector h2 { font-size: 1.35rem; line-height: 1.18; letter-spacing: -.025em; overflow-wrap: anywhere; }
 .detail-author { margin-top: 9px; color: var(--muted); font-size: .84rem; line-height: 1.55; }
+.arxiv-download { width: 100%; }
 .detail-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 12px; }
 .detail-actions .quiet-action { min-height: 32px; padding-inline: 8px; font-size: .8rem; }
 .detail-actions .primary { flex: 1 1 auto; }
@@ -1621,7 +1610,6 @@ button.contents-section:hover { background: var(--tint); }
     width: min(390px, 100%); height: 100dvh; overflow-y: auto; overscroll-behavior: contain;
     padding: 14px 18px; border: 0; border-left: 1px solid var(--line); box-shadow: -8px 0 32px var(--shadow);
   }
-  .list-controls .details-toggle { display: inline-flex; }
   .details-actions .details-close { display: inline-grid; }
 }
 @media (max-width: 940px), (max-height: 800px) {
@@ -2029,8 +2017,8 @@ button.contents-section:hover { background: var(--tint); }
     --details-size: clamp(260px, var(--details-width, 340px), min(460px, 31vw));
   }
   .shell.desktop-library { grid-template-columns: var(--navigation-size) 1px minmax(0, 1fr) 1px var(--details-size); }
-  .shell.research-shell, .shell.desktop-library.details-collapsed { grid-template-columns: var(--navigation-size) 1px minmax(0, 1fr); }
-  .shell.desktop-library.details-collapsed > .pane-divider--details { display: none; }
+  .shell.research-shell, .shell.desktop-library.details-empty { grid-template-columns: var(--navigation-size) 1px minmax(0, 1fr); }
+  .shell.desktop-library.details-empty > .pane-divider--details { display: none; }
   .research-sidebar { border-right: 0; }
   .desktop-library > .inspector { border-left: 0; padding: 22px 20px; }
   .pane-divider { position: sticky; top: 0; align-self: start; display: block; width: 9px; margin-inline: -4px; height: 100dvh; cursor: col-resize; touch-action: none; z-index: 4; }

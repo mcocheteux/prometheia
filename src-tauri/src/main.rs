@@ -6,6 +6,7 @@ mod doi;
 mod linux_activation;
 mod mcp;
 mod openalex;
+mod arxiv;
 mod pdf_text;
 mod reader;
 mod research;

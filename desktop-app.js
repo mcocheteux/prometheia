@@ -46,10 +46,8 @@ let catalogRevision = 0;
 let githubLookupRevision = 0;
 let savedSearchesOpen = false;
 let inspectorOpen = false;
-const inspectorPreference = 'prometheia.desktop.reference-details';
-let desktopInspectorOpen = localStorage.getItem(inspectorPreference) !== 'false';
 const compactLibrary = matchMedia('(max-width: 940px)');
-const inspectorVisible = () => compactLibrary.matches ? inspectorOpen : desktopInspectorOpen;
+const inspectorVisible = () => compactLibrary.matches ? inspectorOpen : Boolean(root.querySelector('#reference-details h2'));
 const compactReader = matchMedia('(max-width: 960px), (max-height: 560px)');
 const annotationsPreference = () => readerAnnotationsKey + (compactReader.matches ? '.compact' : '');
 function loadAnnotationsPreference() {
@@ -215,6 +213,7 @@ function folderHeading(heading, count, folder) {
 }
 
 const referenceView = createReferenceView();
+const columnSorts = { Title: ['title', 'title-desc'], Year: ['year-asc', 'year'], File: ['file', 'file-desc'] };
 const currentSort = () => state.filter === 'recent' ? state.recentSort : state.sort;
 function visibleReferences() {
   return referenceView(state.library.references, state.research, {
@@ -318,18 +317,49 @@ function attachmentList(item) {
         `${value(file.id)} aria-label="Locate PDF for ${escape(file.filename)}"`) : ''}</div>`).join('')}</div>` : ''}</div>`;
 }
 
+const arxivDownloads = new Set();
+function hasArxivIdentifier(item) {
+  return ['DOI', 'url', 'archiveID', 'extra'].some(key =>
+    /(?:10\.48550\/arxiv\.|https?:\/\/(?:www\.|export\.)?arxiv\.org\/(?:abs|pdf)\/|\barxiv:)/i.test(item.fields[key] || ''));
+}
+function arxivDownloadLabel(item) {
+  return hasArxivIdentifier(item) ? 'Download arXiv PDF' : 'Find arXiv PDF';
+}
+async function downloadArxiv(itemId) {
+  if (arxivDownloads.has(itemId)) return;
+  arxivDownloads.add(itemId);
+  const update = () => {
+    const control = root.querySelector('[data-desktop="download-arxiv-pdf"]');
+    if (control?.dataset.value !== itemId) return;
+    control.disabled = arxivDownloads.has(itemId);
+    control.querySelector('.arxiv-download-label').textContent = control.disabled ? 'Finding PDF…' : arxivDownloadLabel(current());
+  };
+  update();
+  try {
+    await desktop.research({ type: 'downloadArxivPdf', reference: itemId });
+    catalogRevision++;
+    await refreshLibrary();
+    notice('arXiv PDF attached.');
+  } catch (error) {
+    notice(error.message || String(error));
+  } finally {
+    arxivDownloads.delete(itemId);
+    update();
+  }
+}
 function inspector(item) {
   const panel = `<aside id="reference-details" class="inspector${inspectorOpen && item ? ' is-open' : ''}" aria-label="Reference details">`;
   if (!item) return `${panel}<div class="panel-top"><span>Reference details</span></div>${quiet('Select a reference to see its details.')}</aside>`;
   const available = readable(item);
   const file = preferredPdf(item, available);
+  const arxiv = !file && (item.fields.DOI?.trim() || hasArxivIdentifier(item));
   const resumePage = file && (state.tabs.find(tab => tab.file.id === file.id)?.page ?? readingPosition(file.id).page);
   const title = escape(item.title);
   const byId = new Map(state.library.collections.map(folder => [folder.id, folder]));
   const folders = item.collections.map(id => ({ id, path: folderPath(id, byId) })).filter(row => row.path.length);
   return `${panel}
     <div class="inspector-titlebar"><div class="details-actions">${button('star', icon('star', 19), '', `icon-button ${item.starred ? 'starred' : ''}`,
-      `aria-label="Star reference" aria-pressed="${item.starred}"`)}${button('toggle-inspector', '', 'close', 'icon-button details-close',
+      `aria-label="Star reference" aria-pressed="${item.starred}"`)}${button('close-inspector', '', 'close', 'icon-button details-close',
       'aria-label="Close reference details" title="Close reference details"')}</div><h2 tabindex="-1">${title}</h2></div>
     <p class="detail-author">${escape(authors(item))}</p>
     ${item.fields.DOI?.trim() ? '<div class="publication-notices" data-publication-notices aria-live="polite"></div>' : ''}
@@ -338,9 +368,9 @@ function inspector(item) {
       <span class="inspector-preview-image" aria-hidden="true">${icon('paper', 21)}</span>
       <span class="inspector-preview-label"><strong>Read paper</strong><small>${resumePage > 1 ? `Resume on page ${resumePage}` : 'Open PDF'}</small></span>
       ${icon('arrow', 16)}
-    </button>` : ''}
+    </button>` : arxiv ? button('download-arxiv-pdf', `<span class="arxiv-download-label">${arxivDownloads.has(item.id) ? 'Finding PDF…' : arxivDownloadLabel(item)}</span>`, 'import', 'primary arxiv-download', `${value(item.id)} ${arxivDownloads.has(item.id) ? 'disabled' : ''}`) : ''}
     <div class="detail-actions">
-      ${button('cite', 'Cite', 'cite', file ? 'quiet-action' : 'primary')}
+      ${button('cite', 'Cite', 'cite', file || arxiv ? 'quiet-action' : 'primary')}
       ${button('related-papers', 'Related', 'graph', 'quiet-action', 'aria-label="Related papers"')}
       <details class="library-tools paper-actions"><summary class="icon-button" aria-label="Paper actions" title="Paper actions">${icon('more')}</summary>
         <div class="library-tools-panel">${button('edit', 'Edit', 'edit', 'nav-link', value(item.id))}${item.collections.includes(state.filter) ? button('remove-collection-reference', 'Remove from folder', 'folder', 'nav-link', value(item.id)) : ''}
@@ -403,7 +433,7 @@ function libraryView() {
     return `<div class="shell research-shell">${sidebar(collections)}${paneDivider('navigation')}<main class="workspace">${pdf ? top : ''}
       ${readerTabs(state.tabs, null)}<div class="workspace-content research-content">${content}</div></main></div>`;
   }
-  return `<div class="shell desktop-library${desktopInspectorOpen ? '' : ' details-collapsed'}">${sidebar(collections)}${paneDivider('navigation')}
+  return `<div class="shell desktop-library${items.some(item => item.id === state.selected) ? '' : ' details-empty'}">${sidebar(collections)}${paneDivider('navigation')}
     <main class="workspace">${top}
       ${readerTabs(state.tabs, null)}
       <div class="workspace-content">${referenceList(heading, items, saved)}</div></main>
@@ -468,39 +498,25 @@ function referenceList(heading, items, saved) {
         : `<section class="list" aria-label="References"><div class="list-head${shortcuts ? ' has-library-filters' : ''}"><div class="list-heading"><h2>${state.query ? 'Search results' : 'References'}</h2>${plainLibrary && !pageControls ? `<span class="reference-total">${items.length.toLocaleString()} ${items.length === 1 ? 'reference' : 'references'}</span>` : ''}${shortcuts}</div>
       <div class="list-controls">
         ${pageControls}
-        ${!selecting && (shortcuts || canBrowseGroups || items.some(isBibliographyReference)) ? `<details class="library-tools reference-tools">
+        ${selecting ? '<span id="selection-count" class="selection-count" role="status"></span>' : ''}
+        ${(selecting || shortcuts || canBrowseGroups || items.some(isBibliographyReference)) ? `<details class="library-tools reference-tools">
           <summary class="secondary small-button" aria-label="Reference actions" title="Reference actions">${icon('more', 17)} Actions</summary>
           <div class="library-tools-panel">
-            ${canBrowseGroups ? button('group-browse', 'Explore groups', 'graph', 'nav-link') : ''}
+            ${selecting ? selectionActionsMarkup() : `${canBrowseGroups ? button('group-browse', 'Explore groups', 'graph', 'nav-link') : ''}
             ${items.length ? button('select-papers', 'Select papers', 'check', 'nav-link') : ''}
             ${items.length ? button('select-all-papers', 'Select all results', 'check', 'nav-link') : ''}
             ${supportsUnifiedSearch() ? button('search-pdf-mode', 'PDF search options', 'search', 'nav-link') : ''}
             ${items.some(isBibliographyReference) ? button('export-bibliography', 'Export references', 'import', 'nav-link',
               value(saved || !state.query.trim() ? heading : 'Search results')) : ''}
-            ${shortcuts ? `${canBrowseGroups || items.some(isBibliographyReference) ? '<hr class="menu-divider">' : ''}${libraryMaintenanceActions()}` : ''}
+            ${recentView && sort !== 'recent' ? button('sort-recent', 'Restore last opened order', 'clock', 'nav-link') : ''}
+            ${shortcuts ? `${canBrowseGroups || items.some(isBibliographyReference) ? '<hr class="menu-divider">' : ''}${libraryMaintenanceActions()}` : ''}`}
           </div>
         </details>` : ''}
-        <label class="sort"><select aria-label="Sort references" id="desktop-sort">
-          ${recentView ? `<option value="recent" ${sort === 'recent' ? 'selected' : ''}>Last opened</option>` : ''}
-          <option value="year" ${sort === 'year' ? 'selected' : ''}>${recentView ? 'Publication year' : 'Newest'}</option>
-          <option value="title" ${sort === 'title' ? 'selected' : ''}>Title A–Z</option>
-        </select></label>
-        ${rows.length ? button('toggle-inspector', '<span>Details</span>', 'panel', 'secondary small-button details-toggle',
-          `aria-label="Reference details" title="${inspectorVisible() ? 'Hide' : 'Show'} reference details · Ctrl+I" aria-keyshortcuts="Control+I Meta+I" aria-expanded="${inspectorVisible()}" aria-controls="reference-details"`) : ''}
       </div></div>
-      ${selecting ? `<div class="reference-selection">
-        <label><input id="select-results" type="checkbox">Select all results</label>
-        <span id="selection-count" role="status"></span>
-        ${button('clear-selection', '', 'close', 'icon-button small-icon', 'aria-label="Clear selection" title="Clear selection"')}
-        <div class="reference-selection-actions">
-          ${button('export-bibliography', 'Export selection', '', 'secondary small-button', 'disabled')}
-          ${button('citation-batch', 'Check citations', '', 'secondary small-button', 'disabled')}
-          ${inCollection ? button('remove-collection-selection', 'Remove from collection', '', 'secondary small-button', 'disabled') : ''}
-          ${button('delete-selection', 'Delete from library', '', 'secondary small-button danger-button', 'disabled')}
-          ${button('file-selection', 'File papers', 'folder', 'primary small-button', 'disabled')}
-        </div>
-      </div>` : ''}
-      <div class="table-label ${showCheckboxes ? 'selection-table-label' : ''}"><span>Title</span><span>Year</span><span>File</span></div>
+      <div class="table-label ${showCheckboxes ? 'selection-table-label' : ''}">${Object.entries(columnSorts).map(([label, [ascending, descending]]) => {
+        const direction = sort === ascending ? 'ascending' : sort === descending ? 'descending' : '';
+        return `<button type="button" data-desktop="sort-column" ${value(label)} aria-pressed="${Boolean(direction)}" aria-label="${label}, ${direction ? 'sorted ' + direction + '. ' : ''}Sort ${sort === ascending ? 'descending' : sort === descending ? 'ascending' : label === 'Year' ? 'descending' : 'ascending'}">${label}<span aria-hidden="true">${direction === 'ascending' ? '↑' : direction === 'descending' ? '↓' : '↕'}</span></button>`;
+      }).join('')}</div>
       ${rows.length ? rows.map(item => {
         const active = item.id === state.selected;
         const selected = selecting ? state.selection.has(item.id) : active;
@@ -553,37 +569,34 @@ function refreshReadingPreview() {
 
 function updateReferenceInspector() {
   const item = current();
+  root.querySelector('.desktop-library')?.classList.toggle('details-empty', !item);
   root.querySelector('.inspector').outerHTML = inspector(item);
+  requestAnimationFrame(refreshPaneDividers);
   refreshInspectorPreview(item);
   void hydrateVisibleNotes(item);
   void hydrateCitationMetrics();
   void hydrateGithubRepository();
 }
 
-function toggleInspector() {
+function focusInspector() {
   const panel = root.querySelector('#reference-details');
-  const heading = panel?.querySelector('h2');
-  if (!heading) return;
-  if (!compactLibrary.matches) {
-    desktopInspectorOpen = !desktopInspectorOpen;
-    localStorage.setItem(inspectorPreference, String(desktopInspectorOpen));
-    render(desktopInspectorOpen ? '#reference-details h2' : '.paper-row[data-active-row]');
-    return;
+  if (!panel?.querySelector('h2')) return;
+  if (compactLibrary.matches) {
+    inspectorOpen = true;
+    panel.classList.add('is-open');
   }
-  inspectorOpen = !inspectorOpen;
-  panel.classList.toggle('is-open', inspectorOpen);
-  const trigger = root.querySelector('.details-toggle');
-  trigger?.setAttribute('aria-expanded', String(inspectorOpen));
-  trigger?.setAttribute('title', `${inspectorOpen ? 'Hide' : 'Show'} reference details · Ctrl+I`);
-  const focus = inspectorOpen ? heading : root.querySelector('.paper-row[data-active-row]') || trigger;
-  focus?.focus();
+  panel.querySelector('h2').focus();
+}
+
+function closeInspector() {
+  inspectorOpen = false;
+  root.querySelector('#reference-details')?.classList.remove('is-open');
+  root.querySelector('.paper-row[data-active-row]')?.focus();
 }
 
 compactLibrary.addEventListener('change', () => {
-  if (!compactLibrary.matches) inspectorOpen = false;
-  root.querySelector('#reference-details')?.classList.toggle('is-open', inspectorOpen);
-  root.querySelector('.details-toggle')?.setAttribute('aria-expanded', String(inspectorVisible()));
-  root.querySelector('.details-toggle')?.setAttribute('title', `${inspectorVisible() ? 'Hide' : 'Show'} reference details · Ctrl+I`);
+  inspectorOpen = false;
+  root.querySelector('#reference-details')?.classList.remove('is-open');
 });
 
 async function openReferencePdf(id) {
@@ -595,24 +608,11 @@ async function openReferencePdf(id) {
 }
 
 function paintSelection() {
-  const all = root.querySelector('#select-results');
-  if (!all || !state.selection) return;
-  const count = state.selection.size;
-  const visible = visibleReferences();
-  const total = visible.length;
-  all.checked = total > 0 && count === total;
-  all.indeterminate = count > 0 && count < total;
-  all.disabled = total === 0;
-  root.querySelector('#selection-count').textContent = `${count.toLocaleString()} selected`;
-  root.querySelector('[data-desktop="file-selection"]').disabled = count === 0;
-  const remove = root.querySelector('[data-desktop="remove-collection-selection"]');
-  if (remove) remove.disabled = count === 0;
-  const deletion = root.querySelector('[data-desktop="delete-selection"]');
-  if (deletion) deletion.disabled = count === 0;
-  root.querySelector('[data-desktop="export-bibliography"]').disabled =
-    !count || !visible.some(item => state.selection.has(item.id) && isBibliographyReference(item));
-  root.querySelector('[data-desktop="citation-batch"]').disabled =
-    !count || !visible.some(item => state.selection.has(item.id) && item.fields.DOI?.trim());
+  if (!state.selection) return;
+  const count = root.querySelector('#selection-count');
+  if (count) count.textContent = `${state.selection.size.toLocaleString()} selected`;
+  const panel = root.querySelector('.reference-tools .library-tools-panel');
+  if (panel && !panel.closest('details').open) panel.innerHTML = selectionActionsMarkup();
   for (const checkbox of root.querySelectorAll('[data-select-reference]')) {
     checkbox.checked = state.selection.has(checkbox.dataset.selectReference);
   }
@@ -631,7 +631,8 @@ function selectAllPapers() {
   render('.paper-row[data-active-row]');
 }
 
-function selectPaper(id, { ctrlKey = false, metaKey = false, shiftKey = false } = {}) {
+function selectPaper(id, { ctrlKey = false, metaKey = false, shiftKey = false, type } = {}) {
+  inspectorOpen = compactLibrary.matches && type === 'click' && !ctrlKey && !metaKey && !shiftKey;
   const multiple = ctrlKey || metaKey;
   if (multiple || shiftKey) {
     const anchor = state.selectionAnchor || state.selected || id;
@@ -649,7 +650,7 @@ function selectPaper(id, { ctrlKey = false, metaKey = false, shiftKey = false } 
   if (state.selection) {
     resetSelection();
     state.selected = id;
-    render('.paper-row[data-active-row]');
+    render(inspectorOpen ? '#reference-details h2' : '.paper-row[data-active-row]');
     return;
   }
   const previous = root.querySelector('.paper-row[data-active-row]');
@@ -669,7 +670,8 @@ function selectPaper(id, { ctrlKey = false, metaKey = false, shiftKey = false } 
   const review = root.querySelector('[data-desktop="finish-inbox"]');
   if (review) review.dataset.value = id;
   updateReferenceInspector();
-  target.focus();
+  if (inspectorOpen) focusInspector();
+  else target.focus();
 }
 
 function resetSelection() {
@@ -2911,18 +2913,53 @@ function openPaperRemoval(references, collection = null) {
   form.querySelector('footer [data-desktop="close"]')?.focus();
 }
 
+function openSelectionCitations() {
+  const dois = new Map();
+  let withoutDoi = 0;
+  for (const item of visibleReferences()) {
+    if (!state.selection?.has(item.id)) continue;
+    const doi = item.fields.DOI?.trim();
+    if (doi) dois.set(doiKey(doi), doi);
+    else withoutDoi++;
+  }
+  if (!dois.size) return;
+  state.citationBatch = { dois: [...dois.values()], withoutDoi, next: 0, updated: 0,
+    unavailable: 0, invalid: 0, error: '', stopping: false };
+  openDialog('citation-batch');
+  form.querySelector('footer [data-desktop="close"]')?.focus();
+}
+
+function selectionActionsMarkup() {
+  const selected = visibleReferences().filter(item => state.selection?.has(item.id));
+  const controls = [
+    ['file-selection', 'File papers', 'folder'],
+    ...(state.library.collections.some(folder => folder.id === state.filter) ? [
+      ['move-selection', 'Move papers', 'folder'], ['remove-collection-selection', 'Remove from folder', 'folder']
+    ] : []),
+    ['export-bibliography', 'Export selection', 'import', !selected.some(isBibliographyReference)],
+    ['citation-batch', 'Check citations', 'cite', !selected.some(item => item.fields.DOI?.trim())],
+    ['select-all-papers', 'Select all results', 'check'],
+    ['clear-selection', 'Clear selection', 'close'],
+    ['delete-selection', 'Delete from library', 'trash']
+  ];
+  return controls.map(([command, label, symbol, disabled]) => button(command, label, symbol,
+    `nav-link${command === 'delete-selection' ? ' danger-button' : ''}`,
+    disabled || (!selected.length && !['select-all-papers', 'clear-selection'].includes(command)) ? 'disabled' : '')).join('');
+}
+
 function showPaperContext(event, item, opener) {
-  if (state.selection?.has(item.id) && state.selection.size > 1) {
+  if (state.selection?.has(item.id)) {
     const selected = visibleReferences().filter(row => state.selection.has(row.id));
     const ids = selected.map(row => row.id);
     const folder = state.library.collections.find(row => row.id === state.filter && selected.every(item => item.collections.includes(row.id)));
-    contextual.open(event, `${ids.length} papers selected`, [
+    contextual.open(event, `${ids.length} ${ids.length === 1 ? 'paper' : 'papers'} selected`, [
       { label: 'File papers', icon: 'folder', run: () => openFiling(ids) },
       ...(folder ? [
         { label: 'Move papers', icon: 'folder', run: () => openFiling(ids, 'move') },
         { label: 'Remove from folder', icon: 'folder', run: () => openPaperRemoval(ids, folder) },
       ] : []),
       { label: 'Export selection', icon: 'import', disabled: !selected.some(isBibliographyReference), run: () => openBibliographyExport(selected, 'Selected references') },
+      { label: 'Check citations', icon: 'cite', disabled: !selected.some(item => item.fields.DOI?.trim()), run: openSelectionCitations },
       null,
       { label: 'Select all results', icon: 'check', run: selectAllPapers },
       { label: 'Clear selection', icon: 'close', run: () => { resetSelection(); render('.paper-row[data-active-row]'); } },
@@ -3068,14 +3105,29 @@ async function controls(target, event) {
     case 'select':
       selectPaper(value, event);
       break;
-    case 'toggle-inspector':
-      toggleInspector();
+    case 'close-inspector':
+      closeInspector();
+      break;
+    case 'sort-column': {
+      const [ascending, descending] = columnSorts[value];
+      const sort = currentSort();
+      const direction = sort === ascending ? descending : sort === descending ? ascending : value === 'Year' ? descending : ascending;
+      if (state.filter === 'recent') state.recentSort = direction;
+      else state.sort = direction;
+      state.selectionAnchor = null;
+      render(`[data-desktop="sort-column"][data-value="${value}"]`);
+      break;
+    }
+    case 'sort-recent':
+      state.recentSort = 'recent';
+      state.selectionAnchor = null;
+      render('.reference-tools summary');
       break;
     case 'select-papers':
       state.selection = new Set();
       state.selectionChecks = true;
       state.selectionAnchor = state.selected;
-      render('#select-results');
+      render('[data-select-reference]');
       break;
     case 'select-all-papers':
       selectAllPapers();
@@ -3089,6 +3141,9 @@ async function controls(target, event) {
       break;
     case 'file-reference':
       openFiling([value]);
+      break;
+    case 'move-selection':
+      openFiling([...(state.selection || [])], 'move');
       break;
     case 'file-selection':
       openFiling([...(state.selection || [])]);
@@ -3126,22 +3181,9 @@ async function controls(target, event) {
       }
       break;
     }
-    case 'citation-batch': {
-      const dois = new Map();
-      let withoutDoi = 0;
-      for (const item of visibleReferences()) {
-        if (!state.selection?.has(item.id)) continue;
-        const doi = item.fields.DOI?.trim();
-        if (doi) dois.set(doiKey(doi), doi);
-        else withoutDoi++;
-      }
-      if (!dois.size) break;
-      state.citationBatch = { dois: [...dois.values()], withoutDoi, next: 0, updated: 0,
-        unavailable: 0, invalid: 0, error: '', stopping: false };
-      openDialog('citation-batch');
-      form.querySelector('footer [data-desktop="close"]')?.focus();
+    case 'citation-batch':
+      openSelectionCitations();
       break;
-    }
     case 'run-citation-batch':
       await runCitationBatch();
       break;
@@ -3328,6 +3370,9 @@ async function controls(target, event) {
     }
     case 'export-back':
       backFromExport();
+      break;
+    case 'download-arxiv-pdf':
+      await downloadArxiv(value);
       break;
     case 'open-file':
       await startPdf(value, Number(page), undefined, passage);
@@ -4420,10 +4465,7 @@ root.addEventListener('click', event => {
   const checkbox = event.target;
   if (!state.selection || !checkbox.matches('input[type="checkbox"]')) return;
   const items = visibleReferences();
-  if (checkbox.id === 'select-results') {
-    state.selection = new Set(checkbox.checked ? items.map(item => item.id) : []);
-    state.selectionAnchor = null;
-  } else if (checkbox.dataset.selectReference) {
+  if (checkbox.dataset.selectReference) {
     const id = checkbox.dataset.selectReference;
     const affected = event.shiftKey ? selectionRange(items, state.selectionAnchor, id) : [id];
     for (const reference of affected) {
@@ -4619,12 +4661,7 @@ root.addEventListener('change', ({ target }) => {
     selectFilter(target.value);
     root.querySelector('#desktop-collection')?.focus();
   }
-  if (target.id === 'desktop-sort') {
-    if (state.filter === 'recent') state.recentSort = target.value;
-    else state.sort = target.value;
-    state.selectionAnchor = null;
-    render('#desktop-sort');
-  }
+
 });
 document.addEventListener('selectionchange', () => {
   const actions = root.querySelectorAll('[data-desktop="add-highlight"], [data-desktop="clip-text"]');
@@ -4739,12 +4776,12 @@ document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && inspectorVisible() && (compactLibrary.matches
       ? root.querySelector('#reference-details.is-open') : event.target.closest?.('#reference-details'))) {
       event.preventDefault();
-      toggleInspector();
+      closeInspector();
       return;
     }
     if (command && !event.altKey && event.key.toLowerCase() === 'i' && root.querySelector('#reference-details h2')) {
       event.preventDefault();
-      toggleInspector();
+      focusInspector();
       return;
     }
     if (event.key === 'Escape' && state.selection) {
