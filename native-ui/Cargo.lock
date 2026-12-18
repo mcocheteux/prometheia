@@ -4673,6 +4673,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "hayro",
+ "html2text",
  "image",
  "log",
  "pdf-extract",
@@ -4688,6 +4689,7 @@ dependencies = [
  "tokio",
  "unicode-segmentation",
  "ureq",
+ "url",
 ]
 
 [[package]]

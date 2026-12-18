@@ -100,6 +100,7 @@ enum FormKind {
     DeleteNote(String),
     DeleteProject(i64),
     SavedSearch,
+    StatsScope,
     JumpPage,
     Citation(Vec<String>),
     CitationKey(String),
@@ -177,23 +178,56 @@ enum MenuKind {
     Sort,
     Project(i64),
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct MapNode {
     id: String,
     label: String,
+    authors: String,
     count: usize,
     x: f32,
     y: f32,
 }
+#[derive(Clone, Debug)]
+struct MapEdge {
+    from: usize,
+    to: usize,
+    count: usize,
+    source: Option<(String, usize)>,
+    openalex: Option<String>,
+    reason: String,
+}
+impl MapEdge {
+    fn new(from: usize, to: usize) -> Self {
+        Self {
+            from,
+            to,
+            count: 1,
+            source: None,
+            openalex: None,
+            reason: String::new(),
+        }
+    }
+}
 #[derive(Default)]
 struct MapData {
     nodes: Arc<Vec<MapNode>>,
-    edges: Arc<Vec<(usize, usize)>>,
+    edges: Arc<Vec<MapEdge>>,
+    neighbors: Arc<Vec<Vec<usize>>>,
+    visible: Arc<Vec<bool>>,
     selected: Option<usize>,
+    hovered: Option<usize>,
     zoom: f32,
     pan: (f32, f32),
     kind: String,
     message: Option<String>,
+    coverage: Option<String>,
+}
+#[derive(Clone, Copy)]
+struct MapDrag {
+    start: (f32, f32),
+    last: (f32, f32),
+    node: Option<usize>,
+    moved: bool,
 }
 #[derive(Clone)]
 struct Preferences {
@@ -298,15 +332,26 @@ pub struct Workspace {
     map: MapData,
     map_revision: u64,
     map_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
-    map_drag: Option<(f32, f32)>,
+    map_drag: Option<MapDrag>,
+    map_search: Entity<TextInput>,
+    map_query: String,
+    map_browse: bool,
+    map_page: usize,
+    map_connections: bool,
+    map_loading: bool,
+    map_all: bool,
     project: Option<i64>,
     proposal_selection: Option<ProposalSelection>,
+    suspended_proposal: Option<Form>,
+    source_highlight: Option<(String, usize, Vec<[f64; 4]>)>,
+    clip_previews: RefCell<BTreeMap<i64, Arc<gpui::RenderImage>>>,
     related_seed: Option<String>,
     related_connection: String,
     cloud: Arc<prometheia_library::cloud::CloudSetup>,
     cloud_question: Value,
     settings_agent: Option<AgentDraft>,
     stats: Option<Value>,
+    stats_folder: Option<String>,
     settings_sync: Value,
     sync_choices: BTreeMap<String, prometheia_library::SyncSide>,
     restored_directory: Option<PathBuf>,
@@ -338,6 +383,9 @@ impl Workspace {
         focus.focus(window, cx);
         let search = cx.new(|cx| TextInput::new(cx, "Search your library", ""));
         let reader_find = cx.new(|cx| TextInput::new(cx, "Find in PDF", ""));
+        let map_search = cx.new(|cx| TextInput::new(cx, "Find in map", ""));
+        cx.observe(&map_search, |this, _, cx| this.map_query_changed(cx))
+            .detach();
         cx.observe(&search, |this, _, cx| this.query_changed(cx))
             .detach();
         cx.observe(&reader_find, |this, _, cx| this.reader_find_changed(cx))
@@ -409,14 +457,25 @@ impl Workspace {
             map_revision: 0,
             map_bounds: Rc::new(RefCell::new(None)),
             map_drag: None,
+            map_search,
+            map_query: String::new(),
+            map_browse: false,
+            map_page: 0,
+            map_connections: false,
+            map_loading: false,
+            map_all: true,
             project: None,
             proposal_selection: None,
+            suspended_proposal: None,
+            source_highlight: None,
+            clip_previews: RefCell::new(BTreeMap::new()),
             related_seed: None,
             related_connection: "related".into(),
             cloud: Arc::new(prometheia_library::cloud::CloudSetup::default()),
             cloud_question: Value::Null,
             settings_agent: None,
             stats: None,
+            stats_folder: None,
             settings_sync: Value::Null,
             sync_choices: BTreeMap::new(),
             restored_directory: None,
@@ -442,7 +501,7 @@ impl Workspace {
     }
     fn apply_theme(&self, cx: &mut Context<Self>) {
         let theme = self.theme();
-        for input in [&self.search, &self.reader_find] {
+        for input in [&self.search, &self.reader_find, &self.map_search] {
             input.update(cx, |field, cx| {
                 field.foreground = theme.ink;
                 field.background = theme.surface;
@@ -574,7 +633,11 @@ impl Workspace {
                 self.index();
                 self.filter();
                 self.stats = None;
+                if self.view == View::Statistics {
+                    self.load_statistics(cx);
+                }
                 self.repository = None;
+                self.clip_previews.borrow_mut().clear();
                 self.request_thumbnail(cx);
                 self.refresh_linked_bibtex(None, cx);
             }
@@ -807,7 +870,16 @@ impl Workspace {
             self.request_recent_thumbnail(cx);
         }
         if view == View::Map {
+            self.folder = None;
+            self.map.kind = if self.map.kind == "Related" {
+                "Papers".into()
+            } else {
+                self.map.kind.clone()
+            };
             self.load_map(cx);
+        }
+        if view == View::Statistics {
+            self.load_statistics(cx);
         }
         if view == View::Settings {
             self.refresh_settings(cx);
@@ -935,6 +1007,17 @@ impl Workspace {
                         field.foreground = theme.ink;
                         field.muted = theme.muted;
                         field.masked = matches!(label, "Password" | "Client secret");
+                        field.multiline = matches!(
+                            label,
+                            "Note"
+                                | "Abstract"
+                                | "Comment"
+                                | "Finding"
+                                | "Limitation"
+                                | "Method"
+                                | "Sample"
+                                | "Clip"
+                        );
                         field
                     }),
                 )
@@ -1024,7 +1107,18 @@ impl Workspace {
                         .as_str()
                         .and_then(|value| value.parse().ok())
                         .unwrap_or(1);
+                    let rects = source["rects"]
+                        .as_str()
+                        .and_then(|value| serde_json::from_str::<Vec<[f64; 4]>>(value).ok())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .take(16)
+                        .filter(|rect| rect.iter().all(|coordinate| coordinate.is_finite()))
+                        .collect::<Vec<_>>();
                     self.open_pdf(Some(attachment.into()), Some(page), cx);
+                    if !rects.is_empty() {
+                        self.source_highlight = Some((attachment.into(), page, rects));
+                    }
                 }
             }
             Some("capture") => {
@@ -1523,6 +1617,11 @@ impl Workspace {
                     l.delete_project(id).map_err(|e| e.to_string())?;
                     Ok("Project deleted.".into())
                 });
+            }
+            FormKind::StatsScope => {
+                self.stats_folder = choice.filter(|id| !id.is_empty());
+                self.close_form(window, cx);
+                self.load_statistics(cx);
             }
             FormKind::SavedSearch => {
                 let name = get("Name");
@@ -2427,6 +2526,7 @@ impl Workspace {
         page: Option<usize>,
         cx: &mut Context<Self>,
     ) {
+        self.source_highlight = None;
         let Some((id, paper, title, filename)) = self.catalog.references.iter().find_map(|p| {
             if attachment.is_none() && self.paper().is_none_or(|selected| selected.id != p.id) {
                 return None;
@@ -2680,7 +2780,11 @@ impl Workspace {
         });
         let title = note.map(|n| n.title.clone()).unwrap_or_default();
         let body = note
-            .map(|n| n.plain_text.clone().unwrap_or_else(|| n.html.clone()))
+            .map(|n| {
+                n.plain_text
+                    .clone()
+                    .unwrap_or_else(|| imported_note_text(&n.html))
+            })
             .unwrap_or_default();
         self.make_form(
             FormKind::Note(
@@ -3335,90 +3439,11 @@ impl Workspace {
     }
 
     fn load_map(&mut self, cx: &mut Context<Self>) {
-        if self.map.kind == "Related" && self.related_seed.is_some() {
-            self.load_related_map(cx);
-        } else {
-            self.load_map_with_enrichment(false, cx);
-        }
+        self.load_map_with_enrichment(false, cx);
     }
 
     fn load_related_map(&mut self, cx: &mut Context<Self>) {
-        let Some(seed) = self.related_seed.clone() else {
-            return;
-        };
-        self.map_revision += 1;
-        let revision = self.map_revision;
-        let library = self.library.clone();
-        let connection = self.related_connection.clone();
-        self.status = "Finding related papers…".into();
-        cx.notify();
-        let task = cx.background_spawn(async move {
-            let result = match connection.as_str() {
-                "doi" => library.papers_mentioning_doi(&seed, 25),
-                "references" => library.papers_referenced_by(&seed, 25),
-                _ => library.related_papers(&seed, 25),
-            }
-            .map_err(|error| error.to_string())?;
-            let graph = serde_json::to_value(result).map_err(|error| error.to_string())?;
-            let mut data = MapData {
-                zoom: 1.,
-                kind: "Related".into(),
-                ..Default::default()
-            };
-            let nodes = graph["papers"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|paper| {
-                    Some(MapNode {
-                        id: paper["id"].as_str()?.into(),
-                        label: paper["title"].as_str()?.into(),
-                        count: 1,
-                        x: 0.,
-                        y: 0.,
-                    })
-                })
-                .collect::<Vec<_>>();
-            let indices: BTreeMap<_, _> = nodes
-                .iter()
-                .enumerate()
-                .map(|(index, node)| (node.id.clone(), index))
-                .collect();
-            data.selected = indices.get(&seed).copied();
-            data.edges = Arc::new(
-                graph["edges"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|edge| {
-                        Some((
-                            *indices.get(edge["from"].as_str()?)?,
-                            *indices.get(edge["to"].as_str()?)?,
-                        ))
-                    })
-                    .collect(),
-            );
-            data.nodes = Arc::new(nodes);
-            layout_map(&mut data);
-            Ok::<_, String>(data)
-        });
-        cx.spawn(async move |entity, cx| {
-            let result = task.await;
-            let _ = entity.update(cx, |this, cx| {
-                if this.map_revision != revision || this.view != View::Map {
-                    return;
-                }
-                match result {
-                    Ok(data) => {
-                        this.map = data;
-                        this.status.clear();
-                    }
-                    Err(error) => this.status = error,
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.load_map_with_enrichment(false, cx);
     }
 
     fn load_map_with_enrichment(&mut self, enrich: bool, cx: &mut Context<Self>) {
@@ -3428,6 +3453,16 @@ impl Workspace {
         let kind = self.map.kind.clone();
         let folder = self.folder.clone();
         let directory = self.directory.clone();
+        let seed = self.related_seed.clone();
+        let connection = self.related_connection.clone();
+        let old_selected = self
+            .map
+            .selected
+            .and_then(|i| self.map.nodes.get(i))
+            .map(|n| n.id.clone());
+        self.map_loading = true;
+        self.map.hovered = None;
+        self.map_drag = None;
         self.status = if enrich {
             "Checking OpenAlex citation links…"
         } else {
@@ -3442,135 +3477,434 @@ impl Workspace {
                 kind: kind_for_task.clone(),
                 ..Default::default()
             };
-            if kind_for_task == "Papers" {
-                let map = library
-                    .citation_map(folder.as_deref())
-                    .map_err(|e| e.to_string())?;
-                let (map, openalex_edges, message) =
-                    crate::openalex::enrich_citation_map(map, &directory, enrich)
-                        .into_graph_parts();
-                data.message = message;
-                let ids: BTreeMap<_, _> = map
-                    .papers
-                    .iter()
-                    .enumerate()
-                    .map(|(i, p)| (p.id.clone(), i))
-                    .collect();
-                data.nodes = Arc::new(
-                    map.papers
-                        .into_iter()
-                        .map(|p| MapNode {
-                            id: p.id,
-                            label: p.title,
-                            count: 1,
+            if kind_for_task == "Related" {
+                let seed = seed.ok_or("No starting paper selected.")?;
+                let result = match connection.as_str() {
+                    "doi" => library.papers_mentioning_doi(&seed, 25),
+                    "references" => library.papers_referenced_by(&seed, 25),
+                    _ => library.related_papers(&seed, 25),
+                }
+                .map_err(|error| error.to_string())?;
+                let graph = serde_json::to_value(result).map_err(|error| error.to_string())?;
+                let nodes = graph["papers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|paper| {
+                        Some(MapNode {
+                            id: paper["id"].as_str()?.into(),
+                            label: paper["title"].as_str()?.into(),
+                            authors: map_strings(&paper["authors"]),
+                            count: 0,
                             x: 0.,
                             y: 0.,
                         })
+                    })
+                    .collect::<Vec<_>>();
+                let ids: BTreeMap<_, _> = nodes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| (n.id.as_str(), i))
+                    .collect();
+                data.selected = ids.get(seed.as_str()).copied();
+                data.edges = Arc::new(
+                    graph["edges"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|value| {
+                            let mut edge = MapEdge::new(
+                                *ids.get(value["from"].as_str()?)?,
+                                *ids.get(value["to"].as_str()?)?,
+                            );
+                            let mention = &value["doi_mention"];
+                            edge.source = mention["attachment_id"]
+                                .as_str()
+                                .zip(mention["page"].as_u64())
+                                .map(|(id, page)| (id.into(), page as usize));
+                            edge.reason = if let Some(excerpt) = mention["excerpt"].as_str() {
+                                excerpt.into()
+                            } else {
+                                [
+                                    ("Authors", "shared_authors"),
+                                    ("Tags", "shared_tags"),
+                                    ("Topics", "shared_topics"),
+                                    ("Terms", "shared_terms"),
+                                ]
+                                .into_iter()
+                                .filter_map(|(label, key)| {
+                                    let text = map_strings(&value[key]);
+                                    (!text.is_empty()).then(|| format!("{label}: {text}"))
+                                })
+                                .collect::<Vec<_>>()
+                                .join(" · ")
+                            };
+                            Some(edge)
+                        })
                         .collect(),
                 );
-                let edges: BTreeSet<_> = map
-                    .edges
+                data.nodes = Arc::new(nodes);
+                data.coverage = Some(
+                    match connection.as_str() {
+                        "doi" => "Papers mentioning the starting paper's DOI.",
+                        "references" => "References found in the starting paper's indexed PDF.",
+                        _ => "Papers connected by authors, topics and tags.",
+                    }
+                    .into(),
+                );
+                if graph["source_pdf_indexed"].as_bool() == Some(false) {
+                    data.message = Some(
+                        "The starting paper has no indexed PDF. Index it to discover references."
+                            .into(),
+                    );
+                }
+            } else if kind_for_task == "Papers" {
+                let map = library
+                    .citation_map(folder.as_deref())
+                    .map_err(|e| e.to_string())?;
+                let value = serde_json::to_value(crate::openalex::enrich_citation_map(
+                    map, &directory, enrich,
+                ))
+                .map_err(|e| e.to_string())?;
+                let nodes = value["papers"]
+                    .as_array()
                     .into_iter()
-                    .map(|edge| (edge.from, edge.to))
-                    .chain(openalex_edges)
-                    .filter_map(|(from, to)| Some((*ids.get(&from)?, *ids.get(&to)?)))
+                    .flatten()
+                    .filter_map(|paper| {
+                        Some(MapNode {
+                            id: paper["id"].as_str()?.into(),
+                            label: paper["title"].as_str()?.into(),
+                            authors: map_strings(&paper["authors"]),
+                            count: 0,
+                            x: 0.,
+                            y: 0.,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let ids: BTreeMap<_, _> = nodes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| (n.id.as_str(), i))
                     .collect();
-                data.edges = Arc::new(edges.into_iter().collect());
+                let mut edges = BTreeMap::new();
+                for item in value["edges"].as_array().into_iter().flatten() {
+                    if let Some((from, to)) = item["from"]
+                        .as_str()
+                        .and_then(|id| ids.get(id))
+                        .zip(item["to"].as_str().and_then(|id| ids.get(id)))
+                    {
+                        let edge = edges
+                            .entry((*from, *to))
+                            .or_insert_with(|| MapEdge::new(*from, *to));
+                        edge.source = item["attachment_id"]
+                            .as_str()
+                            .zip(item["page"].as_u64())
+                            .map(|(id, page)| (id.into(), page as usize));
+                    }
+                }
+                for item in value["openalex_edges"].as_array().into_iter().flatten() {
+                    if let Some((from, to)) = item["from"]
+                        .as_str()
+                        .and_then(|id| ids.get(id))
+                        .zip(item["to"].as_str().and_then(|id| ids.get(id)))
+                    {
+                        let edge = edges
+                            .entry((*from, *to))
+                            .or_insert_with(|| MapEdge::new(*from, *to));
+                        edge.openalex = item["work_id"].as_str().map(str::to_owned);
+                    }
+                }
+                data.coverage = Some(format!(
+                    "{} of {} papers indexed · {} of {} identifiers checked in OpenAlex",
+                    value["indexed_papers"].as_u64().unwrap_or(0),
+                    nodes.len(),
+                    value["openalex_checked"].as_u64().unwrap_or(0),
+                    value["openalex_eligible"].as_u64().unwrap_or(0)
+                ));
+                data.message = value["openalex_message"].as_str().map(str::to_owned);
+                data.selected = old_selected.as_deref().and_then(|id| ids.get(id)).copied();
+                data.nodes = Arc::new(nodes);
+                data.edges = Arc::new(edges.into_values().collect());
             } else {
-                let kind = match kind_for_task.as_str() {
+                let group_kind = match kind_for_task.as_str() {
                     "Authors" => "author",
                     "Tags" => "tag",
                     _ => "topic",
                 };
                 let groups = library
-                    .all_research_groups(kind, None, folder.as_deref())
+                    .all_research_groups(group_kind, None, folder.as_deref())
                     .map_err(|e| e.to_string())?;
-                let mut by_paper = BTreeMap::<String, Vec<usize>>::new();
+                let mut nodes = Vec::with_capacity(groups.len());
                 for group in groups {
                     let value = serde_json::to_value(group).map_err(|e| e.to_string())?;
-                    let i = data.nodes.len();
-                    Arc::make_mut(&mut data.nodes).push(MapNode {
+                    nodes.push(MapNode {
                         id: value["key"].as_str().unwrap_or("").into(),
                         label: value["label"].as_str().unwrap_or("").into(),
-                        count: value["paper_count"].as_u64().unwrap_or(1) as usize,
+                        authors: String::new(),
+                        count: value["paper_count"].as_u64().unwrap_or(0) as usize,
                         x: 0.,
                         y: 0.,
                     });
-                    for id in value["example_paper_ids"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                    {
-                        by_paper.entry(id.to_owned()).or_default().push(i);
-                    }
                 }
-                let mut edges = BTreeSet::new();
-                for members in by_paper.values() {
-                    for (i, a) in members.iter().enumerate() {
-                        for b in members.iter().skip(i + 1).take(16) {
-                            edges.insert((*a, *b));
-                        }
-                    }
-                }
-                data.edges = Arc::new(edges.into_iter().collect());
+                let keys = nodes.iter().map(|node| node.id.clone()).collect::<Vec<_>>();
+                let edges = library
+                    .research_group_map_links(group_kind, &keys, folder.as_deref())
+                    .map_err(|error| error.to_string())?
+                    .into_iter()
+                    .map(|(from, to, count)| {
+                        let mut edge = MapEdge::new(from, to);
+                        edge.count = count;
+                        edge
+                    })
+                    .collect::<Vec<_>>();
+                data.selected = old_selected
+                    .as_deref()
+                    .and_then(|id| nodes.iter().position(|node| node.id == id));
+                data.nodes = Arc::new(nodes);
+                data.edges = Arc::new(edges);
             }
-            layout_map(&mut data);
+            prepare_map(&mut data);
             Ok::<_, String>(data)
         });
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             let _ = weak.update(cx, |this, cx| {
-                if this.map_revision == revision && this.map.kind == kind && this.view == View::Map
+                if this.map_revision != revision || this.map.kind != kind || this.view != View::Map
                 {
-                    match result {
-                        Ok(data) => {
-                            this.status = data.message.clone().unwrap_or_default();
-                            this.map = data;
-                        }
-                        Err(error) => this.status = error,
-                    }
-                    cx.notify();
+                    return;
                 }
+                this.map_loading = false;
+                match result {
+                    Ok(data) => {
+                        this.status = data.message.clone().unwrap_or_default();
+                        this.map = data;
+                        this.update_map_visibility();
+                    }
+                    Err(error) => {
+                        this.status = error;
+                        this.map = MapData {
+                            kind,
+                            zoom: 1.,
+                            ..Default::default()
+                        };
+                    }
+                }
+                cx.notify();
             });
         })
         .detach();
     }
-    fn map_click(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let px = f32::from(event.position.x);
-        let py = f32::from(event.position.y);
-        self.map_drag = Some((px, py));
-        let bounds = *self.map_bounds.borrow();
-        let Some(bounds) = bounds else { return };
-        let nearest = self
+
+    fn map_query_changed(&mut self, cx: &mut Context<Self>) {
+        self.map_query = self.map_search.read(cx).value().trim().to_lowercase();
+        self.map_page = 0;
+        self.update_map_visibility();
+        cx.notify();
+    }
+    fn update_map_visibility(&mut self) {
+        let paper = matches!(self.map.kind.as_str(), "Papers" | "Related");
+        let mut visible = self
             .map
             .nodes
             .iter()
             .enumerate()
+            .map(|(i, node)| {
+                let connected = if paper {
+                    !self.map.neighbors.get(i).is_none_or(Vec::is_empty)
+                } else {
+                    node.count > 1
+                };
+                (self.map_all || connected || self.map.kind == "Related")
+                    && (self.map_query.is_empty()
+                        || format!("{} {}", node.label, node.authors)
+                            .to_lowercase()
+                            .contains(&self.map_query))
+            })
+            .collect::<Vec<_>>();
+        if paper && !self.map_query.is_empty() {
+            let matched = visible.clone();
+            for edge in self.map.edges.iter() {
+                if matched[edge.from] || matched[edge.to] {
+                    visible[edge.from] = true;
+                    visible[edge.to] = true;
+                }
+            }
+        }
+        if self
+            .map
+            .selected
+            .is_some_and(|i| !visible.get(i).copied().unwrap_or(false))
+        {
+            self.map.selected = None;
+        }
+        self.map.visible = Arc::new(visible);
+        self.fit_map_visible();
+    }
+    fn fit_map_visible(&mut self) {
+        let Some(bounds) = *self.map_bounds.borrow() else {
+            return;
+        };
+        let mut min = (1f32, 1f32);
+        let mut max = (0f32, 0f32);
+        let mut count = 0;
+        for (index, node) in self.map.nodes.iter().enumerate() {
+            if self.map.visible.get(index) != Some(&true) {
+                continue;
+            }
+            count += 1;
+            min.0 = min.0.min(node.x);
+            min.1 = min.1.min(node.y);
+            max.0 = max.0.max(node.x);
+            max.1 = max.1.max(node.y);
+        }
+        if count == 0 || count == self.map.nodes.len() {
+            self.map.zoom = 1.;
+            self.map.pan = (0., 0.);
+            return;
+        }
+        let limit = (self.map.nodes.len() as f32).sqrt().ceil().clamp(4., 128.);
+        let zoom = if count == 1 {
+            4.
+        } else {
+            (0.75 / (max.0 - min.0).max(max.1 - min.1).max(0.005)).clamp(1., limit)
+        };
+        self.map.zoom = zoom;
+        self.map.pan = (
+            (0.5 - (min.0 + max.0) / 2.) * f32::from(bounds.size.width) * zoom,
+            (0.5 - (min.1 + max.1) / 2.) * f32::from(bounds.size.height) * zoom,
+        );
+    }
+    fn change_map_kind(&mut self, kind: &str, cx: &mut Context<Self>) {
+        if self.map.kind == kind {
+            return;
+        }
+        self.map = MapData {
+            kind: kind.into(),
+            zoom: 1.,
+            ..Default::default()
+        };
+        self.map_page = 0;
+        self.map_connections = false;
+        self.map_query.clear();
+        self.map_search
+            .update(cx, |input, cx| input.set_value("", cx));
+        self.load_map(cx);
+    }
+    fn map_hit(&self, point: (f32, f32)) -> Option<usize> {
+        let bounds = (*self.map_bounds.borrow())?;
+        self.map
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.map.visible.get(*i) == Some(&true))
             .filter_map(|(i, node)| {
                 let (x, y) = node_position(node, bounds, self.map.zoom, self.map.pan);
-                let d = (x - px).powi(2) + (y - py).powi(2);
-                (d < 150.).then_some((i, d))
+                let distance = (x - point.0).powi(2) + (y - point.1).powi(2);
+                (distance
+                    < (map_radius(node, self.map.nodes.len(), bounds, self.map.zoom) + 4.).powi(2))
+                .then_some((i, distance))
             })
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        self.map.selected = nearest.map(|(i, _)| i);
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+    fn map_click(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.map_loading {
+            return;
+        }
+        let point = (f32::from(event.position.x), f32::from(event.position.y));
+        self.map_drag = Some(MapDrag {
+            start: point,
+            last: point,
+            node: self.map_hit(point),
+            moved: false,
+        });
         cx.notify();
     }
     fn map_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some((x, y)) = self.map_drag {
-            let now = (f32::from(event.position.x), f32::from(event.position.y));
-            self.map.pan.0 += now.0 - x;
-            self.map.pan.1 += now.1 - y;
-            self.map_drag = Some(now);
+        let point = (f32::from(event.position.x), f32::from(event.position.y));
+        if let Some(mut drag) = self.map_drag {
+            if !drag.moved && (point.0 - drag.start.0).hypot(point.1 - drag.start.1) < 4. {
+                return;
+            }
+            drag.moved = true;
+            let delta = (point.0 - drag.last.0, point.1 - drag.last.1);
+            if let Some(i) = drag.node {
+                if let Some(bounds) = *self.map_bounds.borrow() {
+                    let node = &mut Arc::make_mut(&mut self.map.nodes)[i];
+                    node.x += delta.0 / (f32::from(bounds.size.width).max(1.) * self.map.zoom);
+                    node.y += delta.1 / (f32::from(bounds.size.height).max(1.) * self.map.zoom);
+                    self.map.selected = Some(i);
+                }
+            } else {
+                self.map.pan.0 += delta.0;
+                self.map.pan.1 += delta.1;
+            }
+            drag.last = point;
+            self.map_drag = Some(drag);
+            cx.notify();
+        } else {
+            let hover = self.map_hit(point);
+            if hover != self.map.hovered {
+                self.map.hovered = hover;
+                cx.notify();
+            }
+        }
+    }
+    fn map_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(drag) = self.map_drag.take() {
+            if !drag.moved {
+                self.map.selected = drag.node;
+                self.map_connections = false;
+            }
             cx.notify();
         }
     }
-    fn map_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        self.map_drag = None;
+    fn map_zoom_at(&mut self, next: f32, anchor: Option<(f32, f32)>, cx: &mut Context<Self>) {
+        let maximum = (self.map.nodes.len() as f32).sqrt().ceil().clamp(4., 128.);
+        let next = next.clamp(1., maximum);
+        if let Some(bounds) = *self.map_bounds.borrow() {
+            let center = (
+                f32::from(bounds.origin.x + bounds.size.width / 2.),
+                f32::from(bounds.origin.y + bounds.size.height / 2.),
+            );
+            let anchor = anchor.unwrap_or(center);
+            let ratio = next / self.map.zoom.max(1.);
+            self.map.pan = (
+                anchor.0 - center.0 - (anchor.0 - center.0 - self.map.pan.0) * ratio,
+                anchor.1 - center.1 - (anchor.1 - center.1 - self.map.pan.1) * ratio,
+            );
+        }
+        self.map.zoom = next;
+        cx.notify();
     }
     fn map_wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let delta = f32::from(event.delta.pixel_delta(px(30.)).y);
-        self.map.zoom = (self.map.zoom * (1. + delta / 550.).clamp(0.65, 1.35)).clamp(0.5, 8.);
+        self.map_zoom_at(
+            self.map.zoom * (1. + delta / 550.).clamp(0.65, 1.35),
+            Some((f32::from(event.position.x), f32::from(event.position.y))),
+            cx,
+        );
+    }
+    fn map_select(&mut self, index: usize, center: bool, cx: &mut Context<Self>) {
+        if self.map.visible.get(index) != Some(&true) {
+            self.map_query.clear();
+            self.map_search
+                .update(cx, |input, cx| input.set_value("", cx));
+            self.map_all = true;
+            self.update_map_visibility();
+        }
+        self.map.selected = Some(index);
+        self.map_connections = false;
+        if center {
+            if let Some(bounds) = *self.map_bounds.borrow() {
+                let node = &self.map.nodes[index];
+                self.map.zoom = self.map.zoom.max(2.);
+                self.map.pan = (
+                    -(node.x - 0.5) * f32::from(bounds.size.width) * self.map.zoom,
+                    -(node.y - 0.5) * f32::from(bounds.size.height) * self.map.zoom,
+                );
+            }
+        }
         cx.notify();
     }
     fn map_open(&mut self, cx: &mut Context<Self>) {
@@ -3605,12 +3939,19 @@ impl Workspace {
             }
         };
         self.view = View::Library;
+        if matches!(self.map.kind.as_str(), "Papers" | "Related") {
+            self.folder = None;
+        }
+        self.selection.clear();
+        self.anchor = None;
+        self.search_pdf = false;
         self.group = Some(ids.into_iter().collect());
         self.group_label = Some(node.label);
         self.filter = Filter::All;
         self.query.clear();
         self.search.update(cx, |input, cx| input.set_value("", cx));
         self.filter();
+        self.request_thumbnail(cx);
         cx.notify();
     }
 
@@ -4715,8 +5056,17 @@ impl Workspace {
                             move |this, _, _, cx| {
                                 this.related_seed = Some(related_id.clone());
                                 this.related_connection = "related".into();
+                                this.map_browse = false;
+                                this.map_connections = false;
                                 this.view = View::Map;
-                                this.map.kind = "Related".into();
+                                this.map = MapData {
+                                    kind: "Related".into(),
+                                    zoom: 1.,
+                                    ..Default::default()
+                                };
+                                this.map_query.clear();
+                                this.map_search
+                                    .update(cx, |input, cx| input.set_value("", cx));
                                 this.load_related_map(cx);
                             },
                         )),
@@ -5161,6 +5511,17 @@ impl Workspace {
                 quiet_button("rotate-pdf", "", Some("rotate"), t)
                     .on_click(cx.listener(|this, _, _, cx| this.rotate_pdf(cx))),
             )
+            .when(self.suspended_proposal.is_some(), |toolbar| {
+                toolbar.child(
+                    quiet_button("return-review", "Return to proposal", Some("back"), t).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.view = View::Projects;
+                            this.dialog = this.suspended_proposal.take();
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
             .child(
                 quiet_button("toggle-notes", "Annotations", Some("panel"), t)
                     .when(notes_open, |s| s.bg(rgb(t.tint)))
@@ -5521,6 +5882,30 @@ impl Workspace {
                                 .w(px((x2 - x1).abs() as f32 * sx))
                                 .h(px((y2 - y1).abs() as f32 * sy))
                                 .bg(gpui::rgba(0xffcf005b))
+                        }),
+                )
+                .children(
+                    self.source_highlight
+                        .as_ref()
+                        .filter(|(attachment, source_page, _)| {
+                            attachment == &tab.attachment && *source_page == page
+                        })
+                        .into_iter()
+                        .flat_map(|(_, _, rects)| rects.iter())
+                        .map(|r| {
+                            let [x1, y1, x2, y2] = image.display_rect([
+                                r[0],
+                                image.pdf_height - r[3],
+                                r[2],
+                                image.pdf_height - r[1],
+                            ]);
+                            div()
+                                .absolute()
+                                .left(px(x1 as f32 * sx))
+                                .top(px(y1 as f32 * sy))
+                                .w(px((x2 - x1).abs() as f32 * sx))
+                                .h(px((y2 - y1).abs() as f32 * sy))
+                                .bg(gpui::rgba(0x2448df45))
                         }),
                 )
                 .children(
@@ -5921,7 +6306,9 @@ impl Workspace {
                             .child(heading(n.title.clone(), 13., t))
                             .child(
                                 text(
-                                    n.plain_text.clone().unwrap_or_else(|| n.html.clone()),
+                                    n.plain_text
+                                        .clone()
+                                        .unwrap_or_else(|| imported_note_text(&n.html)),
                                     12.,
                                     t.muted,
                                 )
@@ -5951,139 +6338,278 @@ impl Workspace {
         let t = self.theme();
         let nodes = self.map.nodes.clone();
         let edges = self.map.edges.clone();
+        let visible = self.map.visible.clone();
         let zoom = self.map.zoom;
         let pan = self.map.pan;
         let selected = self.map.selected;
+        let hovered = self.map.hovered;
+        let directed = self.map.kind == "Papers"
+            || self.map.kind == "Related" && self.related_connection != "related";
         let bounds_holder = self.map_bounds.clone();
         let graph = canvas(
             move |bounds, _, _| {
                 *bounds_holder.borrow_mut() = Some(bounds);
                 bounds
             },
-            move |bounds, _, window, _| {
-                for &(a, b) in edges.iter() {
-                    let Some(first) = nodes.get(a) else { continue };
-                    let Some(second) = nodes.get(b) else { continue };
-                    let (x1, y1) = node_position(first, bounds, zoom, pan);
-                    let (x2, y2) = node_position(second, bounds, zoom, pan);
-                    let mut path =
-                        PathBuilder::stroke(px(if selected == Some(a) || selected == Some(b) {
-                            1.5
-                        } else {
-                            0.65
-                        }));
-                    path.move_to(point(px(x1), px(y1)));
-                    path.line_to(point(px(x2), px(y2)));
-                    if let Ok(path) = path.build() {
-                        window.paint_path(
-                            path,
-                            gpui::rgba(if selected == Some(a) || selected == Some(b) {
-                                (t.accent << 8) | 0xa0
-                            } else {
-                                (t.muted << 8) | 0x28
-                            }),
-                        );
+            move |bounds, _, window, cx| {
+                let left = f32::from(bounds.left());
+                let right = f32::from(bounds.right());
+                let top = f32::from(bounds.top());
+                let bottom = f32::from(bounds.bottom());
+                let positions = nodes
+                    .iter()
+                    .map(|node| node_position(node, bounds, zoom, pan))
+                    .collect::<Vec<_>>();
+                let active = selected.or(hovered);
+                let mut standard = PathBuilder::stroke(px(0.65));
+                let mut emphasized = PathBuilder::stroke(px(1.6));
+                let mut standard_count = 0;
+                let mut emphasized_count = 0;
+                let mut neighbors = BTreeSet::new();
+                for edge in edges.iter() {
+                    let a = edge.from;
+                    let b = edge.to;
+                    if visible.get(a) != Some(&true) || visible.get(b) != Some(&true) {
+                        continue;
                     }
-                }
-                for (i, node) in nodes.iter().enumerate() {
-                    let (x, y) = node_position(node, bounds, zoom, pan);
-                    let radius = if selected == Some(i) {
-                        7.
-                    } else {
-                        (1.6 + (node.count as f32).sqrt() * 0.8).min(7.)
-                    };
-                    if x < f32::from(bounds.left()) - radius
-                        || x > f32::from(bounds.right()) + radius
-                        || y < f32::from(bounds.top()) - radius
-                        || y > f32::from(bounds.bottom()) + radius
+                    let (x1, y1) = positions[a];
+                    let (x2, y2) = positions[b];
+                    if (x1 < left && x2 < left)
+                        || (x1 > right && x2 > right)
+                        || (y1 < top && y2 < top)
+                        || (y1 > bottom && y2 > bottom)
                     {
                         continue;
                     }
-                    let color = if selected == Some(i) {
-                        t.strong
+                    let active_edge = active == Some(a) || active == Some(b);
+                    let path = if active_edge {
+                        emphasized_count += 1;
+                        neighbors.insert(a);
+                        neighbors.insert(b);
+                        &mut emphasized
                     } else {
-                        t.accent
+                        standard_count += 1;
+                        &mut standard
                     };
+                    path.move_to(point(px(x1), px(y1)));
+                    path.line_to(point(px(x2), px(y2)));
+                    if directed && active_edge {
+                        let dx = x2 - x1;
+                        let dy = y2 - y1;
+                        let length = dx.hypot(dy);
+                        if length > 15. {
+                            let r = map_radius(&nodes[b], nodes.len(), bounds, zoom) + 3.;
+                            let ux = dx / length;
+                            let uy = dy / length;
+                            let end = (x2 - ux * r, y2 - uy * r);
+                            path.move_to(point(
+                                px(end.0 - ux * 7. + uy * 3.5),
+                                px(end.1 - uy * 7. - ux * 3.5),
+                            ));
+                            path.line_to(point(px(end.0), px(end.1)));
+                            path.line_to(point(
+                                px(end.0 - ux * 7. - uy * 3.5),
+                                px(end.1 - uy * 7. + ux * 3.5),
+                            ));
+                        }
+                    }
+                }
+                if standard_count > 0 {
+                    if let Ok(path) = standard.build() {
+                        window.paint_path(
+                            path,
+                            gpui::rgba((t.muted << 8) | if active.is_some() { 0x18 } else { 0x42 }),
+                        );
+                    }
+                }
+                if emphasized_count > 0 {
+                    if let Ok(path) = emphasized.build() {
+                        window.paint_path(path, gpui::rgba((t.accent << 8) | 0xb0));
+                    }
+                }
+                for (i, node) in nodes.iter().enumerate() {
+                    if visible.get(i) != Some(&true) {
+                        continue;
+                    }
+                    let (x, y) = positions[i];
+                    let active_node = active == Some(i);
+                    let radius = if active_node {
+                        map_radius(node, nodes.len(), bounds, zoom).max(6.)
+                    } else {
+                        map_radius(node, nodes.len(), bounds, zoom)
+                    };
+                    if x < left - radius
+                        || x > right + radius
+                        || y < top - radius
+                        || y > bottom + radius
+                    {
+                        continue;
+                    }
+                    let alpha = if active_node || neighbors.contains(&i) {
+                        255
+                    } else if active.is_some() {
+                        70
+                    } else if node.count == 0 {
+                        120
+                    } else {
+                        195
+                    };
+                    let color = if active_node { t.strong } else { t.accent };
                     window.paint_quad(gpui::quad(
                         Bounds::new(
                             point(px(x - radius), px(y - radius)),
                             size(px(radius * 2.), px(radius * 2.)),
                         ),
                         px(radius),
-                        gpui::rgba((color << 8) | if selected == Some(i) { 255 } else { 160 }),
+                        gpui::rgba((color << 8) | alpha),
                         px(0.),
                         gpui::transparent_black(),
                         gpui::BorderStyle::Solid,
                     ));
                 }
+                // Labels are shaped only where sufficient screen space is available.
+                // Small graphs include labels by default; dense maps reveal them on zoom.
+                let show_labels = visible.iter().filter(|&&value| value).count() <= 40
+                    || zoom >= (nodes.len() as f32).sqrt() / 4.;
+                let mut labels = Vec::new();
+                for (i, node) in nodes.iter().enumerate() {
+                    if visible.get(i) != Some(&true) {
+                        continue;
+                    }
+                    let (x, y) = positions[i];
+                    if x < left + 4. || x > right - 55. || y < top + 4. || y > bottom - 18. {
+                        continue;
+                    }
+                    if active == Some(i) || show_labels {
+                        labels.push((i, node, x, y));
+                    }
+                }
+                labels.sort_by_key(|(i, node, _, _)| {
+                    (active != Some(*i), std::cmp::Reverse(node.count))
+                });
+                let mut occupied: Vec<(f32, f32)> = Vec::new();
+                for (i, node, x, y) in labels.into_iter().take(80) {
+                    if active != Some(i)
+                        && occupied
+                            .iter()
+                            .any(|&(lx, ly)| (lx - x).abs() < 110. && (ly - y).abs() < 18.)
+                    {
+                        continue;
+                    }
+                    occupied.push((x, y));
+                    let mut label = node.label.chars().take(28).collect::<String>();
+                    if node.label.chars().count() > 28 {
+                        label.push('…');
+                    }
+                    let run = gpui::TextRun {
+                        len: label.len(),
+                        font: window.text_style().font(),
+                        color: rgb(if active == Some(i) { t.strong } else { t.muted }).into(),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    let line = window
+                        .text_system()
+                        .shape_line(label.into(), px(11.), &[run], None);
+                    let offset = map_radius(node, nodes.len(), bounds, zoom) + 5.;
+                    let _ = line.paint(
+                        point(px(x + offset), px(y - 7.)),
+                        px(15.),
+                        gpui::TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    );
+                }
             },
         )
         .size_full();
-        let current = self.map.selected.and_then(|i| self.map.nodes.get(i));
+        let paper_mode = matches!(self.map.kind.as_str(), "Papers" | "Related");
+        let current = self
+            .map
+            .selected
+            .and_then(|i| self.map.nodes.get(i).map(|node| (i, node)));
+        let filtered = self.map.visible.iter().filter(|&&value| value).count();
+        let browser = self
+            .map
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.map.visible.get(*i) == Some(&true))
+            .map(|(i, node)| (i, node))
+            .collect::<Vec<_>>();
+        let pages = browser.len().div_ceil(50).max(1);
+        let page = self.map_page.min(pages - 1);
         div()
             .size_full()
-            .p_6()
+            .p_4()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3()
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(heading("Research map", 24., t))
+                    .gap_2()
+                    .child(
+                        div().flex().items_center().gap_1().children(
+                            ["Papers", "Topics", "Authors", "Tags"]
+                                .into_iter()
+                                .map(|kind| {
+                                    quiet_button(kind, kind, None, t)
+                                        .when(self.map.kind == kind, |node| node.bg(rgb(t.tint)))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.change_map_kind(kind, cx)
+                                        }))
+                                }),
+                        ),
+                    )
                     .child(
                         div()
+                            .w(px(235.))
+                            .h(px(34.))
                             .flex()
-                            .gap_3()
                             .items_center()
-                            .when(self.map.kind == "Papers", |node| {
-                                node.child(
-                                    quiet_button(
-                                        "map-enrich",
-                                        "Find citation links",
-                                        Some("rotate"),
-                                        t,
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| this.load_map_with_enrichment(true, cx),
-                                    )),
-                                )
-                            })
-                            .child(text(
-                                format!(
-                                    "{} nodes · {} connections",
-                                    self.map.nodes.len(),
-                                    self.map.edges.len()
-                                ),
-                                12.,
-                                t.muted,
-                            )),
+                            .px_2()
+                            .gap_2()
+                            .border_1()
+                            .border_color(rgb(t.line))
+                            .rounded(px(8.))
+                            .child(icon("search", t.muted))
+                            .child(self.map_search.clone()),
+                    )
+                    .child(
+                        quiet_button(
+                            "all-map",
+                            if self.map_all {
+                                if paper_mode {
+                                    "All papers"
+                                } else {
+                                    "All groups"
+                                }
+                            } else {
+                                "Connected only"
+                            },
+                            None,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.map_all = !this.map_all;
+                            this.map_page = 0;
+                            this.update_map_visibility();
+                            cx.notify();
+                        })),
                     ),
-            )
-            .child(
-                div().flex().gap_2().children(
-                    ["Papers", "Topics", "Authors", "Tags"]
-                        .into_iter()
-                        .map(|kind| {
-                            quiet_button(kind, kind, None, t)
-                                .when(self.map.kind == kind, |node| {
-                                    node.bg(rgb(t.tint)).text_color(rgb(t.strong))
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.map.kind = kind.into();
-                                    this.load_map(cx);
-                                }))
-                        }),
-                ),
             )
             .when(self.map.kind == "Related", |node| {
                 node.child(
                     div().flex().gap_2().children(
                         [
-                            ("related", "Related papers"),
-                            ("doi", "Papers citing this DOI"),
-                            ("references", "Referenced papers"),
+                            ("related", "Related"),
+                            ("doi", "Mentioned by"),
+                            ("references", "References"),
                         ]
                         .into_iter()
                         .map(|(key, label)| {
@@ -6097,6 +6623,47 @@ impl Workspace {
                     ),
                 )
             })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        text(
+                            self.map.coverage.clone().unwrap_or_else(|| {
+                                match self.map.kind.as_str() {
+                                    "Topics" => "Recurring phrases in titles and abstracts.".into(),
+                                    "Authors" => "Papers grouped by author.".into(),
+                                    "Tags" => "Papers grouped by library tag.".into(),
+                                    _ => "Citation links from indexed PDFs and OpenAlex.".into(),
+                                }
+                            }),
+                            12.,
+                            t.muted,
+                        )
+                        .flex_1(),
+                    )
+                    .when(self.map.kind == "Papers", |node| {
+                        node.child(
+                            quiet_button(
+                                "map-enrich",
+                                if self.map_loading {
+                                    "Loading…"
+                                } else {
+                                    "Enrich with OpenAlex"
+                                },
+                                Some("rotate"),
+                                t,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if !this.map_loading {
+                                    this.load_map_with_enrichment(true, cx);
+                                }
+                            })),
+                        )
+                    }),
+            )
             .child(
                 div()
                     .relative()
@@ -6119,9 +6686,29 @@ impl Workspace {
                             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::map_up))
                             .on_scroll(cx.listener(Self::map_wheel)),
                     )
+                    .when(self.map_loading || filtered == 0, |node| {
+                        node.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(text(
+                                    if self.map_loading {
+                                        "Building research map…"
+                                    } else {
+                                        "No matching nodes"
+                                    },
+                                    14.,
+                                    t.muted,
+                                )),
+                        )
+                    })
                     .child(
                         div()
                             .absolute()
+                            .occlude()
                             .bottom(px(13.))
                             .right(px(13.))
                             .flex()
@@ -6134,77 +6721,566 @@ impl Workspace {
                             .p_1()
                             .child(quiet_button("map-out", "", Some("minus"), t).on_click(
                                 cx.listener(|this, _, _, cx| {
-                                    this.map.zoom = (this.map.zoom / 1.2).max(0.5);
-                                    cx.notify();
+                                    this.map_zoom_at(this.map.zoom / 1.3, None, cx)
                                 }),
                             ))
                             .child(text(format!("{}%", (zoom * 100.) as u32), 12., t.muted))
                             .child(quiet_button("map-in", "", Some("plus"), t).on_click(
                                 cx.listener(|this, _, _, cx| {
-                                    this.map.zoom = (this.map.zoom * 1.2).min(8.);
-                                    cx.notify();
+                                    this.map_zoom_at(this.map.zoom * 1.3, None, cx)
                                 }),
                             ))
                             .child(
                                 quiet_button("map-fit", "Fit", None, t).on_click(cx.listener(
                                     |this, _, _, cx| {
-                                        this.map.zoom = 1.;
-                                        this.map.pan = (0., 0.);
+                                        this.fit_map_visible();
                                         cx.notify();
                                     },
                                 )),
                             ),
                     )
-                    .children(current.map(|node| {
+                    .child(
                         div()
                             .absolute()
-                            .top(px(13.))
-                            .left(px(13.))
-                            .max_w(px(330.))
-                            .rounded(px(10.))
+                            .occlude()
+                            .top(px(12.))
+                            .right(px(12.))
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .gap_2()
+                            .child(
+                                button(
+                                    "map-browse",
+                                    if self.map_browse {
+                                        "Close list"
+                                    } else if paper_mode {
+                                        "Browse papers"
+                                    } else {
+                                        "Browse groups"
+                                    },
+                                    Some("contents"),
+                                    t,
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.map_browse = !this.map_browse;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .when(self.map_browse, |node| {
+                                node.child(
+                                    div()
+                                        .w(px(290.))
+                                        .max_h(px(445.))
+                                        .bg(rgb(t.surface))
+                                        .border_1()
+                                        .border_color(rgb(t.line))
+                                        .rounded(px(10.))
+                                        .p_2()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(text(
+                                            format!("{} results", browser.len()),
+                                            12.,
+                                            t.muted,
+                                        ))
+                                        .child(
+                                            div()
+                                                .id("map-browser-scroll")
+                                                .min_h_0()
+                                                .flex_1()
+                                                .overflow_y_scroll()
+                                                .children(
+                                                    browser
+                                                        .into_iter()
+                                                        .skip(page * 50)
+                                                        .take(50)
+                                                        .map(|(i, node)| {
+                                                            quiet_button(
+                                                                ("map-row", i),
+                                                                node.label.clone(),
+                                                                None,
+                                                                t,
+                                                            )
+                                                            .w_full()
+                                                            .when(
+                                                                self.map.selected == Some(i),
+                                                                |node| node.bg(rgb(t.tint)),
+                                                            )
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    this.map_select(i, true, cx)
+                                                                },
+                                                            ))
+                                                        }),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .justify_between()
+                                                .items_center()
+                                                .child(
+                                                    quiet_button("map-prev", "Previous", None, t)
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.map_page =
+                                                                this.map_page.saturating_sub(1);
+                                                            cx.notify();
+                                                        })),
+                                                )
+                                                .child(text(
+                                                    format!("{} / {}", page + 1, pages),
+                                                    12.,
+                                                    t.muted,
+                                                ))
+                                                .child(
+                                                    quiet_button("map-next", "Next", None, t)
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.map_page = (this.map_page + 1)
+                                                                    .min(pages - 1);
+                                                                cx.notify();
+                                                            },
+                                                        )),
+                                                ),
+                                        ),
+                                )
+                            }),
+                    )
+                    .children(current.map(|(i, node)| {
+                        let id = node.id.clone();
+                        let id_for_explore = id.clone();
+                        let neighbors = self.map.neighbors.get(i).cloned().unwrap_or_default();
+                        let count = if paper_mode {
+                            format!("{} connections", node.count)
+                        } else {
+                            format!("{} papers", node.count)
+                        };
+                        div()
+                            .absolute()
+                            .occlude()
+                            .top(px(12.))
+                            .left(px(12.))
+                            .w(px(305.))
+                            .max_h(px(440.))
+                            .bg(rgb(t.surface))
                             .border_1()
                             .border_color(rgb(t.line))
-                            .bg(rgb(t.surface))
+                            .rounded(px(10.))
                             .p_3()
-                            .child(heading(node.label.clone(), 14., t))
-                            .child(text(format!("{} papers", node.count), 12., t.muted).mt_1())
+                            .flex()
+                            .flex_col()
+                            .gap_2()
                             .child(
-                                button("map-open", "View papers", Some("arrow"), t, true)
-                                    .mt_2()
-                                    .on_click(cx.listener(|this, _, _, cx| this.map_open(cx))),
+                                div()
+                                    .flex()
+                                    .items_start()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(heading(node.label.clone(), 14., t).flex_1())
+                                    .child(
+                                        quiet_button("map-clear", "", Some("close"), t).on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.map.selected = None;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    ),
                             )
-                    })),
+                            .when(!node.authors.is_empty(), |card| {
+                                card.child(text(node.authors.clone(), 12., t.muted))
+                            })
+                            .child(text(count, 12., t.muted))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(
+                                        button(
+                                            "map-open",
+                                            if paper_mode {
+                                                "View paper"
+                                            } else {
+                                                "View papers"
+                                            },
+                                            Some("arrow"),
+                                            t,
+                                            true,
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| this.map_open(cx))),
+                                    )
+                                    .when(paper_mode, |row| {
+                                        row.child(
+                                            quiet_button(
+                                                "map-explore",
+                                                "Explore",
+                                                Some("graph"),
+                                                t,
+                                            )
+                                            .on_click(
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.related_seed =
+                                                        Some(id_for_explore.clone());
+                                                    this.related_connection = "related".into();
+                                                    this.map_browse = false;
+                                                    this.map_connections = false;
+                                                    this.map = MapData {
+                                                        kind: "Related".into(),
+                                                        zoom: 1.,
+                                                        ..Default::default()
+                                                    };
+                                                    this.map_query.clear();
+                                                    this.map_search.update(cx, |input, cx| {
+                                                        input.set_value("", cx)
+                                                    });
+                                                    this.load_related_map(cx);
+                                                }),
+                                            ),
+                                        )
+                                    }),
+                            )
+                            .when(!neighbors.is_empty(), |card| {
+                                card.child(
+                                    quiet_button(
+                                        "map-connections",
+                                        if self.map_connections {
+                                            "Hide connections"
+                                        } else {
+                                            "Connections"
+                                        },
+                                        Some("contents"),
+                                        t,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.map_connections = !this.map_connections;
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                            })
+                            .when(self.map_connections, |card| {
+                                card.child(
+                                    div()
+                                        .id("map-connections-scroll")
+                                        .min_h_0()
+                                        .flex_1()
+                                        .overflow_y_scroll()
+                                        .children(neighbors.into_iter().map(|edge_index| {
+                                            let edge = &self.map.edges[edge_index];
+                                            let outgoing = edge.from == i;
+                                            let peer = if outgoing { edge.to } else { edge.from };
+                                            let label = self.map.nodes[peer].label.clone();
+                                            let detail = if !paper_mode {
+                                                format!("{} shared papers", edge.count)
+                                            } else if edge.openalex.is_some() {
+                                                if outgoing {
+                                                    "Cites · OpenAlex".into()
+                                                } else {
+                                                    "Cited by · OpenAlex".into()
+                                                }
+                                            } else if edge.source.is_some() {
+                                                if outgoing {
+                                                    "Mentions · PDF".into()
+                                                } else {
+                                                    "Mentioned by · PDF".into()
+                                                }
+                                            } else {
+                                                edge.reason.clone()
+                                            };
+                                            div()
+                                                .border_b_1()
+                                                .border_color(rgb(t.line))
+                                                .pb_2()
+                                                .child(
+                                                    quiet_button(
+                                                        ("map-peer", edge_index),
+                                                        label,
+                                                        None,
+                                                        t,
+                                                    )
+                                                    .w_full()
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.map_select(peer, true, cx)
+                                                    })),
+                                                )
+                                                .child(text(detail, 12., t.muted))
+                                                .children(edge.source.clone().map(
+                                                    |(attachment, page)| {
+                                                        quiet_button(
+                                                            ("map-source", edge_index),
+                                                            format!("Open PDF page {page}"),
+                                                            Some("paper"),
+                                                            t,
+                                                        )
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.open_pdf(
+                                                                    Some(attachment.clone()),
+                                                                    Some(page),
+                                                                    cx,
+                                                                )
+                                                            },
+                                                        ))
+                                                    },
+                                                ))
+                                                .children(
+                                                    edge.openalex
+                                                        .clone()
+                                                        .and_then(|id| {
+                                                            crate::openalex::work_url(&id).ok()
+                                                        })
+                                                        .map(|url| {
+                                                            quiet_button(
+                                                                ("map-openalex", edge_index),
+                                                                "Open source in OpenAlex",
+                                                                Some("link"),
+                                                                t,
+                                                            )
+                                                            .on_click(cx.listener(
+                                                                move |_, _, _, cx| {
+                                                                    cx.open_url(&url)
+                                                                },
+                                                            ))
+                                                        }),
+                                                )
+                                        })),
+                                )
+                            })
+                    }))
+                    .children(
+                        self.map
+                            .hovered
+                            .filter(|index| self.map.selected != Some(*index) && !self.map_browse)
+                            .and_then(|index| self.map.nodes.get(index))
+                            .map(|node| {
+                                div()
+                                    .absolute()
+                                    .bottom(px(14.))
+                                    .left(px(14.))
+                                    .max_w(px(400.))
+                                    .rounded(px(7.))
+                                    .bg(rgb(t.surface))
+                                    .border_1()
+                                    .border_color(rgb(t.line))
+                                    .px_3()
+                                    .py_2()
+                                    .child(text(node.label.clone(), 13., t.ink))
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(text(
+                        format!(
+                            "{filtered} of {} {} · {} connections",
+                            self.map.nodes.len(),
+                            if paper_mode { "papers" } else { "groups" },
+                            self.map
+                                .edges
+                                .iter()
+                                .filter(|edge| self.map.visible.get(edge.from) == Some(&true)
+                                    && self.map.visible.get(edge.to) == Some(&true))
+                                .count()
+                        ),
+                        12.,
+                        t.muted,
+                    ))
+                    .child(text(
+                        "Scroll to zoom · Drag to pan or move nodes",
+                        12.,
+                        t.muted,
+                    )),
             )
     }
-    fn statistics(&self) -> gpui::Stateful<gpui::Div> {
+    fn load_statistics(&mut self, cx: &mut Context<Self>) {
+        self.stats = None;
+        let library = self.library.clone();
+        let scope = self.stats_folder.clone();
+        let expected = scope.clone();
+        let task = cx.background_spawn(async move {
+            let authors = library
+                .all_research_groups("author", None, scope.as_deref())
+                .map_err(|error| error.to_string())?;
+            let topics = library
+                .research_groups("topic", None, scope.as_deref())
+                .map_err(|error| error.to_string())?;
+            Ok::<_, String>(json!({"authors":authors,"topics":topics}))
+        });
+        cx.spawn(async move |entity, cx| {
+            let result = task.await;
+            let _ = entity.update(cx, |this, cx| {
+                if this.stats_folder == expected {
+                    this.stats = Some(match result {
+                        Ok(value) => value,
+                        Err(error) => json!({"error":error}),
+                    });
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+    fn stats_open_group(&mut self, kind: &str, key: String, label: String, cx: &mut Context<Self>) {
+        let library = self.library.clone();
+        let scope = self.stats_folder.clone();
+        let kind = kind.to_owned();
+        let task = cx.background_spawn(async move {
+            library
+                .research_group_papers(
+                    &ResearchGroupRef {
+                        kind: &kind,
+                        key: &key,
+                    },
+                    scope.as_deref(),
+                )
+                .map_err(|error| error.to_string())
+        });
+        cx.spawn(async move |entity, cx| {
+            let result = task.await;
+            let _ = entity.update(cx, |this, cx| {
+                if this.view != View::Statistics {
+                    return;
+                }
+                match result {
+                    Ok(ids) => {
+                        this.view = View::Library;
+                        this.folder = this.stats_folder.clone();
+                        this.group = Some(ids.into_iter().collect());
+                        this.group_label = Some(label);
+                        this.filter = Filter::All;
+                        this.selection.clear();
+                        this.anchor = None;
+                        this.query.clear();
+                        this.search_pdf = false;
+                        this.search.update(cx, |input, cx| input.set_value("", cx));
+                        this.filter();
+                        this.request_thumbnail(cx);
+                    }
+                    Err(error) => this.status = error,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn stats_ranking(
+        &self,
+        title: &str,
+        kind: &'static str,
+        rows: &[Value],
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let t = self.theme();
-        let mut years = BTreeMap::<i32, usize>::new();
-        let mut authors = BTreeMap::<String, usize>::new();
-        let mut topics = BTreeMap::<String, usize>::new();
+        let max = rows
+            .first()
+            .and_then(|row| row["paper_count"].as_u64())
+            .unwrap_or(1)
+            .max(1) as f32;
+        div()
+            .flex_1()
+            .min_w_0()
+            .child(heading(title.to_owned(), 17., t))
+            .children(rows.iter().take(6).enumerate().filter_map(|(i, row)| {
+                let label = row["label"].as_str()?.to_owned();
+                let key = row["key"].as_str()?.to_owned();
+                let count = row["paper_count"].as_u64()?;
+                let open_label = label.clone();
+                Some(
+                    div()
+                        .id((kind, i))
+                        .mt_3()
+                        .p_2()
+                        .rounded(px(7.))
+                        .cursor_pointer()
+                        .hover(move |node| node.bg(rgb(t.hover)))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(text(label, 13., t.ink).min_w_0().truncate())
+                                .child(text(count.to_string(), 12., t.muted)),
+                        )
+                        .child(
+                            div()
+                                .mt_2()
+                                .h(px(6.))
+                                .w_full()
+                                .bg(rgb(t.inset))
+                                .rounded_full()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(gpui::relative(count as f32 / max))
+                                        .bg(rgb(t.accent))
+                                        .rounded_full(),
+                                ),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.stats_open_group(kind, key.clone(), open_label.clone(), cx)
+                        })),
+                )
+            }))
+            .when(rows.is_empty(), |node| {
+                node.child(text("No matching groups.", 13., t.muted).mt_3())
+            })
+    }
+    fn statistics(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let t = self.theme();
+        let mut decades = BTreeMap::<i32, usize>::new();
         let mut pdf = 0;
-        for p in &self.catalog.references {
-            if self.research.merged.contains_key(&p.id) {
+        let mut total = 0;
+        let mut unknown = 0;
+        for paper in &self.catalog.references {
+            if matches!(paper.kind.as_str(), "note" | "attachment")
+                || self
+                    .stats_folder
+                    .as_ref()
+                    .is_some_and(|id| !paper.collections.contains(id))
+            {
                 continue;
             }
-            if has_pdf(p) {
-                pdf += 1
-            }
-            if year(p) > 0 {
-                *years.entry(year(p)).or_default() += 1
-            }
-            for author in &p.authors {
-                *authors.entry(author.clone()).or_default() += 1;
-            }
-            for tag in &p.tags {
-                *topics.entry(tag.clone()).or_default() += 1;
+            total += 1;
+            pdf += usize::from(has_pdf(paper));
+            let published = year(paper);
+            if published > 0 {
+                *decades.entry(published / 10 * 10).or_default() += 1;
+            } else {
+                unknown += 1;
             }
         }
-        let max = years.values().copied().max().unwrap_or(1) as f32;
-        let count = self.catalog.references.len();
-        let mut top_authors = authors.into_iter().collect::<Vec<_>>();
-        top_authors.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        let mut top_topics = topics.into_iter().collect::<Vec<_>>();
-        top_topics.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        let max = decades.values().copied().max().unwrap_or(1) as f32;
+        let authors = self
+            .stats
+            .as_ref()
+            .and_then(|value| value["authors"].as_array())
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let topics = self
+            .stats
+            .as_ref()
+            .and_then(|value| value["topics"].as_array())
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let scope = self
+            .stats_folder
+            .as_ref()
+            .and_then(|id| {
+                self.catalog
+                    .collections
+                    .iter()
+                    .find(|folder| &folder.id == id)
+            })
+            .map(|folder| folder.name.clone())
+            .unwrap_or_else(|| "Entire library".into());
         div()
             .id("statistics")
             .size_full()
@@ -6213,60 +7289,128 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap_6()
-            .child(heading("Library statistics", 24., t))
+            .child(div().flex().justify_end().child(
+                button("stats-scope", scope, Some("folder"), t, false).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.make_form(
+                            FormKind::StatsScope,
+                            "Statistics scope",
+                            vec![],
+                            "Choose a folder or the entire library.".into(),
+                            window,
+                            cx,
+                        )
+                    },
+                )),
+            ))
             .child(
                 div().flex().gap_6().children(
                     [
-                        ("References", count),
-                        ("Authors", top_authors.len()),
-                        ("Papers with PDFs", pdf),
-                        ("Folders", self.catalog.collections.len()),
+                        ("References", total.to_string()),
+                        (
+                            "Distinct author names",
+                            if self.stats.is_none() {
+                                "…".into()
+                            } else {
+                                authors.len().to_string()
+                            },
+                        ),
+                        ("References with PDFs", pdf.to_string()),
                     ]
                     .into_iter()
-                    .map(|(label, n)| {
+                    .map(|(label, count)| {
                         div()
                             .flex_1()
                             .border_b_1()
                             .border_color(rgb(t.line))
                             .pb_4()
                             .child(text(label, 13., t.muted))
-                            .child(heading(n.to_string(), 28., t).mt_2())
+                            .child(heading(count, 32., t).mt_2())
                     }),
                 ),
             )
             .child(
-                div().child(heading("Publications by year", 17., t)).child(
-                    div()
-                        .h(px(208.))
-                        .mt_4()
-                        .flex()
-                        .items_end()
-                        .gap_2()
-                        .children(years.into_iter().rev().take(24).rev().map(|(year, n)| {
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .child(text(n.to_string(), 11., t.muted))
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .h(px((n as f32 / max * 165.).max(3.)))
-                                        .rounded_t(px(4.))
-                                        .bg(rgb(t.accent)),
-                                )
-                                .child(text(year.to_string(), 10., t.muted).mt_1())
-                        })),
-                ),
-            )
-            .child(
                 div()
-                    .flex()
-                    .gap_6()
-                    .child(stats_ranking("Most represented authors", top_authors, t))
-                    .child(stats_ranking("Top tags", top_topics, t)),
+                    .child(heading("Publications by decade", 17., t))
+                    .when(decades.is_empty(), |node| {
+                        node.child(text("No publication years recorded.", 13., t.muted))
+                    })
+                    .child(
+                        div()
+                            .h(px(208.))
+                            .mt_4()
+                            .flex()
+                            .items_end()
+                            .gap_3()
+                            .children(decades.into_iter().map(|(decade, n)| {
+                                div()
+                                    .flex_1()
+                                    .max_w(px(95.))
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .child(text(n.to_string(), 12., t.muted))
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .h(px((n as f32 / max * 165.).max(3.)))
+                                            .rounded_t(px(5.))
+                                            .bg(rgb(t.accent)),
+                                    )
+                                    .child(text(format!("{decade}s"), 12., t.muted).mt_1())
+                            })),
+                    )
+                    .when(unknown > 0, |node| {
+                        node.child(
+                            text(
+                                format!("{unknown} without a publication year"),
+                                12.,
+                                t.muted,
+                            )
+                            .mt_2(),
+                        )
+                    }),
+            )
+            .when(self.stats.is_none(), |node| {
+                node.child(text("Finding authors and topics…", 13., t.muted))
+            })
+            .when(
+                self.stats
+                    .as_ref()
+                    .is_some_and(|value| value["error"].is_string()),
+                |node| {
+                    node.child(text(
+                        self.stats.as_ref().unwrap()["error"]
+                            .as_str()
+                            .unwrap_or("Statistics unavailable."),
+                        13.,
+                        t.danger,
+                    ))
+                    .child(
+                        button("stats-retry", "Retry", Some("rotate"), t, false)
+                            .on_click(cx.listener(|this, _, _, cx| this.load_statistics(cx))),
+                    )
+                },
+            )
+            .when(
+                self.stats
+                    .as_ref()
+                    .is_some_and(|value| value["authors"].is_array()),
+                |node| {
+                    node.child(
+                        div()
+                            .flex()
+                            .gap_6()
+                            .child(self.stats_ranking(
+                                "Most represented authors",
+                                "author",
+                                authors,
+                                cx,
+                            ))
+                            .child(self.stats_ranking("Recurring topics", "topic", topics, cx)),
+                    )
+                },
             )
     }
     fn export_project(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -6276,40 +7420,32 @@ impl Workspace {
             multiple: false,
             prompt: Some("Choose project export folder".into()),
         });
+        let directory = self.directory.clone();
+        let linked = self.linked_bibtex.clone();
         cx.spawn(async move|entity,cx|{
             let Ok(Ok(Some(paths)))=prompt.await else{return;};
             let Some(parent)=paths.into_iter().next() else{return;};
-            let _=entity.update(cx,|this,cx|{
-                this.launch_task("Exporting research project…",cx,move|library|{
-                    let catalog=library.snapshot().map_err(|error|error.to_string())?;
-                    let research=library.research().map_err(|error|error.to_string())?;
-                    let project=research.projects.iter().filter_map(|project|serde_json::to_value(project).ok()).find(|project|project["id"].as_i64()==Some(id)).ok_or("Project unavailable.")?;
-                    let title=project["name"].as_str().unwrap_or("Research project").to_owned();
-                    let folder=project["folder"].as_str();
-                    let content=library.project(id).map_err(|error|error.to_string())?;
-                    let attachments:BTreeSet<_>=content.clips.iter().map(|(_,clip)|clip.source.attachment.as_str()).chain(content.evidence.iter().map(|(_,row)|row.source.attachment.as_str())).collect();
-                    let sources:Vec<_>=catalog.references.iter().filter(|paper|folder.is_some_and(|folder|paper.collections.iter().any(|id|id==folder))||paper.attachments.iter().any(|file|attachments.contains(file.id.as_str()))).collect();
-                    let bibliography:String=crate::logic::call("bibliography",json!({"items":sources}))?;
-                    let citation=|source:&prometheia_library::Source|{
-                        let paper=catalog.references.iter().find(|paper|paper.attachments.iter().any(|file|file.id==source.attachment));
-                        let title=paper.map(|paper|paper.title.as_str()).unwrap_or("Source PDF").replace(['[',']'],"");
-                        let attachment=percent_encoding::utf8_percent_encode(&source.attachment,percent_encoding::NON_ALPHANUMERIC).to_string();
-                        format!("[{title} · PDF p. {}](prometheia://open?attachment={attachment}&page={})",source.page,source.page)
-                    };
-                    let mut markdown=format!("---\nbibliography: references.bib\n---\n\n# {title}\n");
-                    let mut figures=Vec::new();
-                    for (clip_id,clip) in content.clips {
-                        markdown.push_str(&format!("\n## Clip\n\n{}\n\n{}\n",clip.text,citation(&clip.source)));
-                        if !clip.image.is_empty(){figures.push(clip_id);markdown.push_str(&format!("\n![Figure](figures/clip-{clip_id}.jpg)\n"));}
-                    }
-                    if !content.evidence.is_empty(){markdown.push_str("\n## Evidence\n");}
-                    for (_,row) in content.evidence{
-                        markdown.push_str(&format!("\n- {}\n  - Method: {}\n  - Sample: {}\n  - Finding: {}\n  - Limitation: {}\n",citation(&row.source),row.method,row.sample,row.finding,row.limitation));
-                    }
-                    execute(library,ResearchAction::ExportProject{parent,project:id,title,markdown,bibliography,figures}).map_err(|error|error.to_string())?;
-                    Ok("Research project exported.".into())
-                });
-            });
+            let _=entity.update(cx,|this,cx|this.launch_task("Exporting research project…",cx,move|library|{
+                let research=library.research().map_err(|error|error.to_string())?;
+                let catalog=merge_catalog(library.snapshot().map_err(|error|error.to_string())?,&research.merged);
+                let project=research.projects.iter().filter_map(|project|serde_json::to_value(project).ok()).find(|project|project["id"].as_i64()==Some(id)).ok_or("Project unavailable.")?;
+                let title=project["name"].as_str().unwrap_or("Research project").to_owned();
+                let folder=project["folder"].as_str();
+                let content=library.project(id).map_err(|error|error.to_string())?;
+                let folder_sources=catalog.references.iter().filter(|paper|folder.is_some_and(|folder|paper.collections.iter().any(|id|id==folder))).collect::<Vec<_>>();
+                let publication_urls=catalog.references.iter().filter_map(|paper|{
+                    let url=url::Url::parse(paper.fields.get("url")?).ok()?;
+                    (matches!(url.scheme(),"http"|"https")&&url.username().is_empty()&&url.password().is_none()).then(||(paper.id.clone(),url.to_string()))
+                }).collect::<BTreeMap<_,_>>();
+                let library_id=prometheia_library::AgentLibrary::source_library_id(&directory).map_err(|error|error.to_string())?;
+                let keys=linked.lock().map_err(|_|"Linked bibliography unavailable.".to_owned())?.keys(&library)?;
+                let report:Value=crate::logic::call("project-export",json!({"title":title,"content":content,"references":catalog.references,"folderSources":folder_sources,"aliases":research.merged,"keys":keys,"libraryId":library_id,"publicationUrls":publication_urls}))?;
+                let markdown=report["markdown"].as_str().ok_or("Project export has no Markdown.")?.to_owned();
+                let bibliography=report["bibliography"].as_str().ok_or("Project export has no bibliography.")?.to_owned();
+                let figures=serde_json::from_value(report["figures"].clone()).map_err(|error|error.to_string())?;
+                execute(library,ResearchAction::ExportProject{parent,project:id,title,markdown,bibliography,figures}).map_err(|error|error.to_string())?;
+                Ok("Research project exported.".into())
+            }));
         }).detach();
     }
 
@@ -6546,6 +7682,7 @@ impl Workspace {
                             t,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            this.suspended_proposal = this.dialog.take();
                             this.open_pdf(Some(attachment.clone()), Some(page), cx);
                         })),
                     )
@@ -6581,6 +7718,34 @@ impl Workspace {
                     }),
                 ),
             )
+    }
+
+    fn clip_preview(&self, id: i64, encoded: &str) -> Option<Arc<gpui::RenderImage>> {
+        if encoded.is_empty() {
+            return None;
+        }
+        if let Some(image) = self.clip_previews.borrow().get(&id) {
+            return Some(image.clone());
+        }
+        let bytes = crate::clip_image::decode_image(encoded).ok()?;
+        let mut reader =
+            image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Jpeg);
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(4096);
+        limits.max_image_height = Some(4096);
+        limits.max_alloc = Some(64 * 1024 * 1024);
+        reader.limits(limits);
+        let mut buffer = reader.decode().ok()?.thumbnail(600, 300).into_rgba8();
+        for pixel in buffer.pixels_mut() {
+            pixel.0.swap(0, 2);
+        }
+        let image = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buffer)]));
+        let mut cache = self.clip_previews.borrow_mut();
+        if cache.len() >= 32 {
+            cache.clear();
+        }
+        cache.insert(id, image.clone());
+        Some(image)
     }
 
     fn projects(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -6778,14 +7943,17 @@ impl Workspace {
                                         |(clip_id, clip)| {
                                             let attachment=clip.source.attachment.clone();
                                             let page=clip.source.page as usize;
+                                            let rects=clip.rects.clone();
+                                            let preview=self.clip_preview(clip_id,&clip.image);
                                             div()
                                                 .mt_3()
                                                 .bg(rgb(t.warm))
                                                 .rounded(px(8.))
                                                 .p_3()
+                                                .children(preview.map(|image|img(ImageSource::Render(image)).w_full().h(px(175.)).object_fit(gpui::ObjectFit::Contain)))
                                                 .child(text(clip.text, 13., t.ink))
                                                 .child(div().flex().gap_1()
-                                                    .child(quiet_button(("clip-open",clip_id as u64),"Open source",Some("paper"),t).on_click(cx.listener(move|this,_,_,cx|this.open_pdf(Some(attachment.clone()),Some(page),cx))))
+                                                    .child(quiet_button(("clip-open",clip_id as u64),"Open source",Some("paper"),t).on_click(cx.listener(move|this,_,_,cx|{this.open_pdf(Some(attachment.clone()),Some(page),cx);this.source_highlight=Some((attachment.clone(),page,rects.clone()));})))
                                                     .child(quiet_button(("clip-remove",clip_id as u64),"Remove",Some("trash"),t).on_click(cx.listener(move|this,_,window,cx|this.make_form(FormKind::DeleteProjectItem(id,clip_id,true),"Remove clip",vec![],"Remove this clip?".into(),window,cx)))))
                                         },
                                     ))
@@ -7115,7 +8283,7 @@ impl Workspace {
         let body=div().id("dialog-scroll").flex().flex_col().gap_3().min_h_0().max_h(px((f32::from(window.viewport_size().height)-180.).max(200.))).overflow_y_scroll()
             .when(!form.message.is_empty(),|node|node.child(text(form.message.clone(),13.,t.muted).line_height(px(20.))))
             .children(form.fields.iter().map(|(label,input)|div().child(text(label.clone(),12.,t.muted).font_weight(FontWeight::MEDIUM))
-                .child(div().mt_1().h(px(38.)).border_1().border_color(rgb(t.line)).rounded(px(8.)).flex().items_center().px_2().child(input.clone()))))
+                .child(div().mt_1().h(px(if input.read(cx).multiline{146.}else{38.})).border_1().border_color(rgb(t.line)).rounded(px(8.)).flex().items_center().px_2().child(input.clone()))))
             .when(matches!(form.kind,FormKind::Add|FormKind::Edit(_)|FormKind::Capture),|node|node.child(button("lookup-doi","Look up DOI",Some("search"),t,false).on_click(cx.listener(|this,_,_,cx|this.lookup_form_doi(cx))))
                 .child(button("search-title","Find publication by title",Some("search"),t,false).on_click(cx.listener(|this,_,_,cx|this.search_form_title(cx))))
                 .children(self.doi_candidates.iter().enumerate().filter_map(|(index,candidate)|{
@@ -7126,12 +8294,12 @@ impl Workspace {
                         this.doi_candidates.clear(); this.lookup_form_doi(cx);
                     })))
                 })))
-            .when(matches!(form.kind,FormKind::File(_,_)|FormKind::MoveFolder(_)|FormKind::ProjectFolder(_)),|node|node.child(div().flex().flex_col().gap_1()
+            .when(matches!(form.kind,FormKind::File(_,_)|FormKind::MoveFolder(_)|FormKind::ProjectFolder(_)|FormKind::StatsScope),|node|node.child(div().flex().flex_col().gap_1()
                 .children(self.catalog.collections.iter().enumerate().map(|(i,f)|{let id=f.id.clone();let picked=form.choice.as_ref()==Some(&id);
                     quiet_button(("destination",i),f.name.clone(),Some("folder"),t).w_full().when(picked,|node|node.bg(rgb(t.tint))).on_click(cx.listener(move|this,_,_,cx|{if let Some(form)=this.dialog.as_mut(){form.choice=Some(id.clone());}cx.notify();}))
                 }))))
             .when(matches!(form.kind,FormKind::Import(_)),|node|match &form.kind { FormKind::Import(draft)=>node.child(self.migration_preview(draft,cx)), _=>node })
-            .when(matches!(form.kind,FormKind::MoveFolder(_)|FormKind::ProjectFolder(_)),|node|node.child(quiet_button("root-folder",if matches!(form.kind,FormKind::ProjectFolder(_)){"No linked folder"}else{"Library root"},Some("folder"),t).when(form.choice.as_deref()==Some(""),|node|node.bg(rgb(t.tint))).on_click(cx.listener(|this,_,_,cx|{if let Some(form)=this.dialog.as_mut(){form.choice=Some(String::new());}cx.notify();}))))
+            .when(matches!(form.kind,FormKind::MoveFolder(_)|FormKind::ProjectFolder(_)|FormKind::StatsScope),|node|node.child(quiet_button("root-folder",if matches!(form.kind,FormKind::StatsScope){"Entire library"}else if matches!(form.kind,FormKind::ProjectFolder(_)){"No linked folder"}else{"Library root"},Some("folder"),t).when(form.choice.as_deref()==Some(""),|node|node.bg(rgb(t.tint))).on_click(cx.listener(|this,_,_,cx|{if let Some(form)=this.dialog.as_mut(){form.choice=Some(String::new());}cx.notify();}))))
             .when(matches!(form.kind,FormKind::ProjectClip(_,_,_,_)|FormKind::ProjectEvidence(_,_,None)),|node|node.child(heading("Project",14.,t)).children(self.research.projects.iter().enumerate().filter_map(|(index,project)|{
                 let value=serde_json::to_value(project).ok()?;
                 let id=value["id"].as_i64()?.to_string();
@@ -7215,6 +8383,7 @@ impl Workspace {
         Some(
             div()
                 .absolute()
+                .occlude()
                 .inset_0()
                 .bg(gpui::rgba(0x171b3650))
                 .flex()
@@ -7552,6 +8721,7 @@ impl Workspace {
         Some(
             div()
                 .absolute()
+                .occlude()
                 .inset_0()
                 .child(
                     div()
@@ -7598,7 +8768,7 @@ impl Render for Workspace {
             View::Library | View::Inbox => self.library_view(window, cx).into_any_element(),
             View::Reader => self.reader_view(window, cx).into_any_element(),
             View::Map => self.map_view(cx).into_any_element(),
-            View::Statistics => self.statistics().into_any_element(),
+            View::Statistics => self.statistics(cx).into_any_element(),
             View::Projects => self.projects(cx).into_any_element(),
             View::Settings => self.settings(cx).into_any_element(),
         };
@@ -7725,98 +8895,236 @@ fn sort_indicator(sort: Sort, column: u8) -> &'static str {
         _ => "",
     }
 }
-fn stats_ranking(title: &str, rows: Vec<(String, usize)>, t: Theme) -> gpui::Div {
-    let max = rows.first().map(|r| r.1).unwrap_or(1) as f32;
-    div()
-        .flex_1()
-        .min_w_0()
-        .child(heading(title.to_owned(), 17., t))
-        .children(rows.into_iter().take(10).map(|(label, n)| {
-            div()
-                .mt_3()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(text(label, 13., t.ink).min_w_0().truncate())
-                        .child(text(n.to_string(), 12., t.muted)),
-                )
-                .child(
-                    div()
-                        .mt_1()
-                        .h(px(5.))
-                        .w_full()
-                        .bg(rgb(t.inset))
-                        .rounded_full()
-                        .child(
-                            div()
-                                .h_full()
-                                .w(gpui::relative(n as f32 / max))
-                                .bg(rgb(t.accent))
-                                .rounded_full(),
-                        ),
-                )
-        }))
+fn map_strings(value: &Value) -> String {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
-fn layout_map(map: &mut MapData) {
+
+fn prepare_map(map: &mut MapData) {
     let n = map.nodes.len();
-    if n == 0 {
-        return;
+    let mut adjacency = vec![Vec::new(); n];
+    for (index, edge) in map.edges.iter().enumerate() {
+        adjacency[edge.from].push(index);
+        adjacency[edge.to].push(index);
     }
-    let mut links = vec![Vec::<usize>::new(); n];
-    for &(a, b) in map.edges.iter() {
-        if a < n && b < n {
-            links[a].push(b);
-            links[b].push(a);
+    if matches!(map.kind.as_str(), "Papers" | "Related") {
+        for (i, node) in Arc::make_mut(&mut map.nodes).iter_mut().enumerate() {
+            node.count = adjacency[i].len();
         }
     }
-    let mut visited = vec![false; n];
-    let mut order = vec![];
-    let mut starts = (0..n).collect::<Vec<_>>();
-    starts.sort_by_key(|i| std::cmp::Reverse(links[*i].len()));
-    for start in starts {
-        if visited[start] {
+    let mut seen = vec![false; n];
+    let mut components = Vec::new();
+    for start in 0..n {
+        if seen[start] {
             continue;
         }
-        let mut queue = std::collections::VecDeque::from([start]);
-        visited[start] = true;
-        while let Some(i) = queue.pop_front() {
-            order.push(i);
-            for &next in &links[i] {
-                if !visited[next] {
-                    visited[next] = true;
-                    queue.push_back(next);
+        let mut component = vec![start];
+        seen[start] = true;
+        let mut index = 0;
+        while index < component.len() {
+            let node = component[index];
+            index += 1;
+            for &edge in &adjacency[node] {
+                let edge = &map.edges[edge];
+                let next = if edge.from == node {
+                    edge.to
+                } else {
+                    edge.from
+                };
+                if !seen[next] {
+                    seen[next] = true;
+                    component.push(next);
                 }
             }
         }
+        component.sort_by_key(|i| (std::cmp::Reverse(adjacency[*i].len()), *i));
+        components.push(component);
     }
+    components.sort_by_key(|c| (std::cmp::Reverse(c.len()), c[0]));
     let nodes = Arc::make_mut(&mut map.nodes);
-    for (rank, index) in order.into_iter().enumerate() {
-        let radius = ((rank as f32 + 0.5) / n as f32).sqrt() * 0.46;
-        let angle = rank as f32 * 2.399963;
-        nodes[index].x = 0.5 + radius * angle.cos();
-        nodes[index].y = 0.5 + radius * angle.sin();
-    }
-    // A few sparse link relaxation passes keep real connections close without forming an all-pairs graph.
-    for _ in 0..15 {
-        let mut offsets = vec![(0f32, 0f32); n];
-        for &(a, b) in map.edges.iter() {
-            if a >= n || b >= n {
-                continue;
+    fn place(nodes: &mut [MapNode], components: &[Vec<usize>], area: [f32; 4], total: usize) {
+        if components.is_empty() {
+            return;
+        }
+        let [x, y, w, h] = area;
+        if components.len() == 1 {
+            let members = &components[0];
+            for (rank, &index) in members.iter().enumerate() {
+                let angle = rank as f32 * 2.399963 - std::f32::consts::FRAC_PI_2;
+                let radius = if members.len() == 1 {
+                    0.
+                } else {
+                    ((rank as f32 + 0.5) / members.len() as f32).sqrt()
+                };
+                nodes[index].x = x + w * (0.5 + 0.43 * radius * angle.cos());
+                nodes[index].y = y + h * (0.5 + 0.43 * radius * angle.sin());
             }
-            let dx = (nodes[b].x - nodes[a].x) * 0.013;
-            let dy = (nodes[b].y - nodes[a].y) * 0.013;
-            offsets[a].0 += dx;
-            offsets[a].1 += dy;
-            offsets[b].0 -= dx;
-            offsets[b].1 -= dy;
+            return;
         }
-        for (i, node) in nodes.iter_mut().enumerate() {
-            node.x = (node.x + offsets[i].0.clamp(-0.015, 0.015)).clamp(0.035, 0.965);
-            node.y = (node.y + offsets[i].1.clamp(-0.015, 0.015)).clamp(0.035, 0.965);
+        let mut split = 1;
+        let mut size = components[0].len();
+        while split < components.len() - 1 && size + components[split].len() / 2 < total / 2 {
+            size += components[split].len();
+            split += 1;
+        }
+        let ratio = size as f32 / total as f32;
+        if w >= h {
+            place(nodes, &components[..split], [x, y, w * ratio, h], size);
+            place(
+                nodes,
+                &components[split..],
+                [x + w * ratio, y, w * (1. - ratio), h],
+                total - size,
+            );
+        } else {
+            place(nodes, &components[..split], [x, y, w, h * ratio], size);
+            place(
+                nodes,
+                &components[split..],
+                [x, y + h * ratio, w, h * (1. - ratio)],
+                total - size,
+            );
         }
     }
+    let split = components
+        .iter()
+        .position(|component| component.len() == 1)
+        .unwrap_or(components.len());
+    let connected = components[..split].iter().map(Vec::len).sum::<usize>();
+    let isolated = n - connected;
+    if isolated > 0 {
+        let inner = if connected == 0 {
+            0.
+        } else {
+            (connected as f32 / n.max(1) as f32)
+                .sqrt()
+                .clamp(0.28, 0.82)
+        };
+        if connected > 0 {
+            place(
+                nodes,
+                &components[..split],
+                [0.5 - inner / 2., 0.5 - inner / 2., inner, inner],
+                connected,
+            );
+        }
+        for (rank, component) in components[split..].iter().enumerate() {
+            let angle = rank as f32 * 2.399963;
+            let radius = (inner * inner
+                + (0.88 * 0.88 - inner * inner) * (rank as f32 + 0.5) / isolated as f32)
+                .sqrt()
+                * 0.5;
+            let index = component[0];
+            nodes[index].x = 0.5 + radius * angle.cos();
+            nodes[index].y = 0.5 + radius * angle.sin();
+        }
+    } else {
+        place(nodes, &components, [0.07, 0.07, 0.86, 0.86], n);
+    }
+
+    // Pack disconnected components separately. Sparse attraction and local repulsion
+    // within each connected component keep edges readable without quadratic work.
+    let mut offsets = vec![(0f32, 0f32); n];
+    for component in &components {
+        if component.len() < 2 {
+            continue;
+        }
+        let anchors = component
+            .iter()
+            .map(|&i| (nodes[i].x, nodes[i].y))
+            .collect::<Vec<_>>();
+        let spacing = (0.45 / (n.max(16) as f32).sqrt()).max(0.002);
+        for _ in 0..12 {
+            let mut cells = std::collections::HashMap::<(i32, i32), Vec<usize>>::new();
+            for &i in component {
+                offsets[i] = (0., 0.);
+                cells
+                    .entry((
+                        (nodes[i].x / spacing).floor() as i32,
+                        (nodes[i].y / spacing).floor() as i32,
+                    ))
+                    .or_default()
+                    .push(i);
+            }
+            for &i in component {
+                let node = &nodes[i];
+                let cell = (
+                    (node.x / spacing).floor() as i32,
+                    (node.y / spacing).floor() as i32,
+                );
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        if let Some(peers) = cells.get(&(cell.0 + dx, cell.1 + dy)) {
+                            for &j in peers.iter().take(24) {
+                                if i == j {
+                                    continue;
+                                }
+                                let x = node.x - nodes[j].x;
+                                let y = node.y - nodes[j].y;
+                                let d = x.hypot(y);
+                                if d > 0.00001 && d < spacing {
+                                    let push = (spacing - d) * 0.13 / d;
+                                    offsets[i].0 += x * push;
+                                    offsets[i].1 += y * push;
+                                }
+                            }
+                        }
+                    }
+                }
+                for &e in adjacency[i].iter().take(24) {
+                    let edge = &map.edges[e];
+                    let j = if edge.from == i { edge.to } else { edge.from };
+                    let dx = nodes[j].x - node.x;
+                    let dy = nodes[j].y - node.y;
+                    offsets[i].0 += dx * 0.012;
+                    offsets[i].1 += dy * 0.012;
+                }
+            }
+            for (rank, &i) in component.iter().enumerate() {
+                let node = &mut nodes[i];
+                let (ax, ay) = anchors[rank];
+                node.x = (node.x + offsets[i].0.clamp(-spacing, spacing) + (ax - node.x) * 0.06)
+                    .clamp(0.03, 0.97);
+                node.y = (node.y + offsets[i].1.clamp(-spacing, spacing) + (ay - node.y) * 0.06)
+                    .clamp(0.03, 0.97);
+            }
+        }
+    }
+    // Related graphs are radial around the seed, which makes the starting paper obvious.
+    if map.kind == "Related" {
+        if let Some(seed) = map.selected {
+            nodes[seed].x = 0.5;
+            nodes[seed].y = 0.5;
+            let count = n.saturating_sub(1).max(1);
+            for (rank, node) in nodes
+                .iter_mut()
+                .enumerate()
+                .filter(|(i, _)| *i != seed)
+                .map(|(_, node)| node)
+                .enumerate()
+            {
+                let angle = rank as f32 / count as f32 * std::f32::consts::TAU;
+                let radius = 0.31 + 0.07 * (rank as f32 * 2.4).cos();
+                node.x = 0.5 + radius * angle.cos();
+                node.y = 0.5 + radius * angle.sin();
+            }
+        }
+    }
+    map.neighbors = Arc::new(adjacency);
+    map.visible = Arc::new(vec![true; n]);
+}
+fn map_radius(node: &MapNode, count: usize, bounds: Bounds<Pixels>, zoom: f32) -> f32 {
+    let density = (f32::from(bounds.size.width) * f32::from(bounds.size.height) * 0.60
+        / count.max(1) as f32)
+        .sqrt()
+        * zoom
+        / 34.;
+    ((3. + (node.count as f32).sqrt() * 1.25).min(12.) * density.min(1.)).max(1.)
 }
 fn node_position(node: &MapNode, bounds: Bounds<Pixels>, zoom: f32, pan: (f32, f32)) -> (f32, f32) {
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
@@ -7865,4 +9173,54 @@ fn toggle(on: bool, t: Theme) -> gpui::Div {
                 .border_1()
                 .border_color(rgb(t.line)),
         )
+}
+
+#[cfg(test)]
+mod map_tests {
+    use super::*;
+
+    #[test]
+    fn full_graph_keeps_all_nodes_in_bounds_and_preserves_citation_edges() {
+        let nodes = (0..10_000)
+            .map(|i| MapNode {
+                id: i.to_string(),
+                label: format!("Paper {i}"),
+                authors: String::new(),
+                count: 0,
+                x: 0.,
+                y: 0.,
+            })
+            .collect::<Vec<_>>();
+        let mut map = MapData {
+            kind: "Papers".into(),
+            nodes: Arc::new(nodes),
+            edges: Arc::new((0..19).map(|i| MapEdge::new(i, i + 1)).collect()),
+            zoom: 1.,
+            ..Default::default()
+        };
+        prepare_map(&mut map);
+        assert_eq!(map.nodes.len(), 10_000);
+        assert_eq!(map.visible.iter().filter(|&&show| show).count(), 10_000);
+        assert_eq!(map.nodes[5].count, 2);
+        assert_eq!(map.nodes[9999].count, 0);
+        assert_eq!(map.edges.len(), 19);
+        assert!(map.nodes.iter().all(|node| node.x.is_finite()
+            && node.y.is_finite()
+            && (0.0..=1.0).contains(&node.x)
+            && (0.0..=1.0).contains(&node.y)));
+        let positions = map
+            .nodes
+            .iter()
+            .map(|node| (node.x.to_bits(), node.y.to_bits()))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(positions.len(), map.nodes.len());
+    }
+}
+
+fn imported_note_text(html: &str) -> String {
+    html2text::config::plain_no_decorate()
+        .string_from_read(html.as_bytes(), 1000)
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
 }

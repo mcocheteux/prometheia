@@ -22,7 +22,7 @@ The pinned PDFium renderer uses the Chromium engine through Rust bindings and fe
 
 - Virtualized library, metadata and PDF text search, folder hierarchy, selection, context menus and reference editing.
 - PDF previews, continuous reader with tabs, zoom, jump-to-page, rotation, page labels, document contents and clickable internal or web PDF links. Text selection, highlights, notes and annotation editing.
-- Research map with local citation links and optional OpenAlex enrichment, inbox, linked project folders, evidence rows, text clips and project export, statistics, and light, dark and sepia themes.
+- Research map with complete group memberships, local citation links and optional OpenAlex enrichment, cursor-centred zoom, node dragging, search and source navigation. Inbox, linked project folders, evidence rows, text and image clips, shared Markdown export, scoped statistics, and light, dark and sepia themes.
 - Zotero import preview and missing-PDF repair with linked-folder relocation and individual file selection. BibTeX and RIS import, PDF drag and drop, arXiv download, citation metadata lookup and backup and sync settings.
 - APA, Harvard and Vancouver citations, BibTeX and CSL JSON export, in-text citations and duplicate review using the same formatting and safe automatic duplicate rules as Tauri.
 - PDF passage search modes and page-level links with a copy-with-citation action. Browser capture and source-link intent handling can be exercised explicitly with the preview binary. On Linux, subsequent invocations targeting the same library activate the existing window and deliver the intent.

@@ -90,6 +90,18 @@ pub fn duplicates(library: &prometheia_library::Library) -> Result<DuplicateReso
 mod tests {
     use super::*;
     #[test]
+    fn native_project_report_has_scoped_links_and_citations() {
+        let item = json!({"id":"paper","kind":"journalArticle","title":"Study","authors":["Jane Doe"],"creators":[],"attachments":[{"id":"pdf"}],"fields":{"DOI":"10.1000/a","date":"2026"},"collections":[],"annotations":[],"notes":[],"tags":[]});
+        let report:Value=call("project-export",json!({"title":"Project","content":{"clips":[[1,{"attachment":"pdf","page":2,"rects":[[1,2,3,4]],"text":"Evidence","image":""}]],"evidence":[[2,{"attachment":"pdf","page":2,"method":"Test","sample":"20","finding":"Result","limitation":"None"}]]},"references":[item],"folderSources":[],"aliases":{},"keys":{"paper":"doe2026"},"libraryId":"test-library","publicationUrls":{}})).unwrap();
+        let markdown = report["markdown"].as_str().unwrap();
+        assert!(markdown.contains("library=test-library"));
+        assert!(markdown.contains("rects="));
+        assert!(markdown.contains("## Evidence table"));
+        assert!(markdown.contains("doe2026"));
+        assert!(report["bibliography"].as_str().unwrap().contains("doe2026"));
+    }
+
+    #[test]
     fn native_bundle_formats_citations_and_resolves_duplicates() {
         let item = json!({"id":"ref123","kind":"journalArticle","title":"A study","authors":["Jane Doe"],"creators":[],"fields":{"date":"2026","publicationTitle":"Journal","DOI":"10.1000/a"},"attachments":[],"annotations":[],"notes":[],"collections":[],"tags":[],"starred":false});
         let citation: Citation = call("citation", json!({"item":item,"style":"apa"})).unwrap();

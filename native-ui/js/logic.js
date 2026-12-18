@@ -5,6 +5,7 @@ import '@citation-js/plugin-csl';
 import '@citation-js/plugin-bibtex';
 import { cslRecord, cslJsonBibliography, citationStyles } from '../../csl.js';
 import { citationKey, linkedCitationKeys, updateCitationKey } from '../../citation-keys.js';
+import { projectExport } from '../../project-export.js';
 import { bibtex } from '../../bibtex-export.js';
 import { duplicatePairs, duplicateResolution } from '../../research-ui.js';
 
@@ -35,6 +36,14 @@ globalThis.prometheiaNative = (operation, serialized) => {
         groups: resolution.groups.map(group => ({ keeper: group.keeper.id, title: group.keeper.title, copies: group.copies.map(copy => copy.id), reason: group.reason })),
         pairs: duplicatePairs(data.items.filter(item => !Object.hasOwn(data.aliases, item.id))).map(pair => ({left:pair.left.id,right:pair.right.id,reason:pair.reason})),
       };
+      break;
+    }
+    case 'project-export': {
+      const keys = linkedCitationKeys(data.references, data.keys || {});
+      const link = (attachment, page, rects) => 'prometheia://open?attachment=' + encodeURIComponent(attachment) + '&page=' + page + '&library=' + encodeURIComponent(data.libraryId) + (rects.length ? '&rects=' + encodeURIComponent(JSON.stringify(rects.slice(0,16))) : '');
+      const report = projectExport(data.title, data.content, data.references, item => keys[item.id], data.folderSources, data.aliases, { sourceLink:link, validatedUrl:item=>data.publicationUrls[item?.id] });
+      const bibliography = report.sources.map(item=>bibtex(item,report.keys[item.id])).sort((a,b)=>a.filename.localeCompare(b.filename)).map(entry=>entry.text).join('\n');
+      result={markdown:report.markdown,figures:report.figures,bibliography};
       break;
     }
     case 'keys': result = linkedCitationKeys(data.items, data.keys || {}); break;

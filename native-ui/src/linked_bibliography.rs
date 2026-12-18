@@ -69,6 +69,11 @@ impl LinkedBibliography {
         )?;
         self.save()
     }
+    pub fn keys(&mut self, library: &Library) -> Result<BTreeMap<String, String>, String> {
+        let catalog = Self::catalog(library)?;
+        self.reserve_keys(&catalog.references)?;
+        Ok(self.state.keys.clone())
+    }
     pub fn key(&mut self, library: &Library, id: &str) -> Result<String, String> {
         let catalog = Self::catalog(library)?;
         self.reserve_keys(&catalog.references)?;
