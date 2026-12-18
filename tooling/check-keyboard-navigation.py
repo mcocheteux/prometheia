@@ -1548,7 +1548,7 @@ def check_folder_actions(browser, url, width):
     """)
     page.goto(url)
     views = page.get_by_role("combobox", name="Library views")
-    if views.is_visible():
+    if width <= 940:
         views.select_option("calibration")
     else:
         page.get_by_role("complementary", name="Library navigation").get_by_role("button", name="Calibration", exact=True).click()
@@ -1576,7 +1576,7 @@ def check_folder_actions(browser, url, width):
     delete.get_by_role("button", name="Delete folder").click()
     expect(page.get_by_role("heading", name="Archive", exact=True)).to_be_visible()
     expect(page.get_by_role("list", name="Subfolders").get_by_role("button", name="Subfolder")).to_be_visible()
-    if views.is_visible():
+    if width <= 940:
         views.select_option("library")
     else:
         page.get_by_role("button", name="Library", exact=True).click()
@@ -1690,7 +1690,7 @@ def check_collection_removal(browser, url, width):
     page.goto(url)
     collection = page.get_by_role("complementary", name="Library navigation").get_by_role("button", name="Calibration", exact=True)
     views = page.get_by_role("combobox", name="Library views")
-    if views.is_visible():
+    if width <= 940:
         views.select_option("calibration")
     else:
         collection.click()
@@ -1727,7 +1727,7 @@ def check_collection_removal(browser, url, width):
     expect(page.get_by_text("Removed 2 references from Calibration.")).to_be_visible()
     expect(page.locator(".paper-row")).to_have_count(0)
     expect(page.locator("#desktop-query")).to_be_focused()
-    if views.is_visible():
+    if width <= 940:
         views.select_option("archive")
     else:
         page.get_by_role("complementary", name="Library navigation").get_by_role("button", name="Archive", exact=True).click()
