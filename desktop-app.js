@@ -322,6 +322,12 @@ function hasArxivIdentifier(item) {
   return ['DOI', 'url', 'archiveID', 'extra'].some(key =>
     /(?:10\.48550\/arxiv\.|https?:\/\/(?:www\.|export\.)?arxiv\.org\/(?:abs|pdf)\/|\barxiv:)/i.test(item.fields[key] || ''));
 }
+function canRecoverArxiv(item) {
+  return !preferredPdf(item) && Boolean(item.fields.DOI?.trim() || hasArxivIdentifier(item));
+}
+function availableArxivCandidates(items) {
+  return items.filter(item => canRecoverArxiv(item) && !arxivDownloads.has(item.id));
+}
 function arxivDownloadLabel(item) {
   return hasArxivIdentifier(item) ? 'Download arXiv PDF' : 'Find arXiv PDF';
 }
@@ -336,10 +342,10 @@ async function downloadArxiv(itemId) {
   };
   update();
   try {
-    await desktop.research({ type: 'downloadArxivPdf', reference: itemId });
+    const added = await desktop.research({ type: 'downloadArxivPdf', reference: itemId });
     catalogRevision++;
     await refreshLibrary();
-    notice('arXiv PDF attached.');
+    notice(added ? 'arXiv PDF attached.' : 'This PDF is already available on the reference.');
   } catch (error) {
     notice(error.message || String(error));
   } finally {
@@ -352,7 +358,7 @@ function inspector(item) {
   if (!item) return `${panel}<div class="panel-top"><span>Reference details</span></div>${quiet('Select a reference to see its details.')}</aside>`;
   const available = readable(item);
   const file = preferredPdf(item, available);
-  const arxiv = !file && (item.fields.DOI?.trim() || hasArxivIdentifier(item));
+  const arxiv = canRecoverArxiv(item);
   const resumePage = file && (state.tabs.find(tab => tab.file.id === file.id)?.page ?? readingPosition(file.id).page);
   const title = escape(item.title);
   const byId = new Map(state.library.collections.map(folder => [folder.id, folder]));
@@ -2152,6 +2158,64 @@ function showReferenceRemoval() {
       ${button('confirm-reference-removal', state.busy ? (collection ? 'Removing…' : 'Deleting…') : `${action} ${label}`, '', collection ? 'primary' : 'danger-button', disabled)}</footer>`;
 }
 
+function showArxivBatch() {
+  const { papers, skipped, next, attached, existing, failures, stopping } = state.arxivBatch;
+  const total = papers.length;
+  const remaining = total - next;
+  const count = value => value.toLocaleString();
+  form.innerHTML = `${modalHeader('Download arXiv PDFs', true)}
+    ${quiet('Prometheia looks for a matching arXiv version using each paper’s identifier or DOI.')}
+    <div class="citation-batch-progress">
+      <progress aria-label="arXiv download progress" max="${total}" value="${next}"></progress>
+      <p role="status">${count(next)} of ${count(total)} checked · ${count(attached)} attached${existing ? ` · ${count(existing)} already available` : ''}${failures.length ? ` · ${count(failures.length)} unavailable or failed` : ''}</p>
+    </div>
+    ${skipped ? quiet(`${count(skipped)} selected papers skipped because they already have a PDF, lack an identifier, or are being downloaded.`) : ''}
+    ${!state.busy && remaining ? quiet(`${count(remaining)} ${remaining === 1 ? 'paper' : 'papers'} left unchecked.`) : ''}
+    ${!state.busy && failures.length ? `<details class="arxiv-batch-failures"><summary>View unavailable PDFs and errors</summary><ul>${failures.map(({ title, message }) => `<li><strong>${escape(title)}</strong><small>${escape(message)}</small></li>`).join('')}</ul></details>` : ''}
+    <footer><span></span>${state.busy
+      ? button('stop-arxiv-batch', stopping ? 'Stopping…' : 'Stop after current paper', '', 'secondary', stopping ? 'disabled' : '')
+      : button('close', 'Done', '', 'primary')}</footer>`;
+}
+
+async function downloadArxivBatch(items) {
+  const papers = availableArxivCandidates(items);
+  if (!papers.length || state.busy) return;
+  const batch = state.arxivBatch = {
+    papers, skipped: items.length - papers.length, next: 0, attached: 0, existing: 0, failures: [], stopping: false
+  };
+  for (const paper of papers) arxivDownloads.add(paper.id);
+  state.busy = true;
+  openDialog('arxiv-batch');
+  form.querySelector('[data-desktop="stop-arxiv-batch"]')?.focus();
+  try {
+    while (batch.next < papers.length && !batch.stopping) {
+      const paper = papers[batch.next];
+      try {
+        const added = await desktop.research({ type: 'downloadArxivPdf', reference: paper.id });
+        if (added) batch.attached++;
+        else batch.existing++;
+      } catch (error) {
+        batch.failures.push({ title: paper.title, message: error.message || String(error) });
+      }
+      batch.next++;
+      refreshDialog();
+    }
+    if (batch.attached || batch.existing) {
+      catalogRevision++;
+      await refreshLibrary();
+    }
+  } catch (error) {
+    state.dialogError = error.message || String(error);
+  } finally {
+    for (const paper of papers) arxivDownloads.delete(paper.id);
+    if (root.querySelector('.inspector')) updateReferenceInspector();
+    paintSelection();
+    finishDesktopTask();
+    refreshDialog();
+    form.querySelector('footer .primary')?.focus();
+  }
+}
+
 function showCitationBatch() {
   const { dois, withoutDoi, next, updated, unavailable, invalid, error, stopping } = state.citationBatch;
   const total = dois.length;
@@ -2652,6 +2716,7 @@ function renderDialog() {
   else if (state.dialog === 'file-selection') showCollectionFiling();
   else if (state.dialog === 'paper-removal') showReferenceRemoval();
   else if (state.dialog === 'citation-batch') showCitationBatch();
+  else if (state.dialog === 'arxiv-batch') showArxivBatch();
   else if (state.dialog === 'import-source') showImportSource();
   else if (state.dialog === 'import') showImport();
   else if (state.dialog === 'bibliography-import') form.innerHTML = bibliographyImportForm(
@@ -2938,6 +3003,7 @@ function selectionActionsMarkup() {
     ] : []),
     ['export-bibliography', 'Export selection', 'import', !selected.some(isBibliographyReference)],
     ['citation-batch', 'Check citations', 'cite', !selected.some(item => item.fields.DOI?.trim())],
+    ['download-arxiv-selection', 'Download arXiv PDFs', 'import', !availableArxivCandidates(selected).length],
     ['select-all-papers', 'Select all results', 'check'],
     ['clear-selection', 'Clear selection', 'close'],
     ['delete-selection', 'Delete from library', 'trash']
@@ -2960,6 +3026,7 @@ function showPaperContext(event, item, opener) {
       ] : []),
       { label: 'Export selection', icon: 'import', disabled: !selected.some(isBibliographyReference), run: () => openBibliographyExport(selected, 'Selected references') },
       { label: 'Check citations', icon: 'cite', disabled: !selected.some(item => item.fields.DOI?.trim()), run: openSelectionCitations },
+      { label: 'Download arXiv PDFs', icon: 'import', disabled: !availableArxivCandidates(selected).length, run: () => downloadArxivBatch(selected) },
       null,
       { label: 'Select all results', icon: 'check', run: selectAllPapers },
       { label: 'Clear selection', icon: 'close', run: () => { resetSelection(); render('.paper-row[data-active-row]'); } },
@@ -2970,6 +3037,7 @@ function showPaperContext(event, item, opener) {
   const folder = state.library.collections.find(row => row.id === state.filter && item.collections.includes(row.id));
   contextual.open(event, 'Paper actions', [
     { label: 'Read paper', icon: 'paper', run: () => openReferencePdf(item.id), disabled: !preferredPdf(item) },
+    ...(canRecoverArxiv(item) ? [{ label: arxivDownloadLabel(item), icon: 'import', disabled: arxivDownloads.has(item.id), run: () => downloadArxiv(item.id) }] : []),
     { label: 'Cite', icon: 'cite', run: () => openCitation(item), disabled: !isBibliographyReference(item) },
     { label: 'Edit reference', icon: 'edit', run: () => openReferenceEdit(item) },
     { label: 'Related papers', icon: 'graph', run: () => exploreRelated(item.id) },
@@ -3181,6 +3249,13 @@ async function controls(target, event) {
       }
       break;
     }
+    case 'download-arxiv-selection':
+      await downloadArxivBatch(visibleReferences().filter(item => state.selection?.has(item.id)));
+      break;
+    case 'stop-arxiv-batch':
+      state.arxivBatch.stopping = true;
+      refreshDialog();
+      break;
     case 'citation-batch':
       openSelectionCitations();
       break;
@@ -4018,7 +4093,7 @@ document.addEventListener('click', event => {
   }
   const target = event.target.closest('[data-desktop]');
   if (!target || target.disabled) return;
-  if (state.busy && !['cancel-cloud', 'close', 'stop-citation-batch'].includes(target.dataset.desktop)) return;
+  if (state.busy && !['cancel-cloud', 'close', 'stop-citation-batch', 'stop-arxiv-batch'].includes(target.dataset.desktop)) return;
   const referenceTools = target.closest('.reference-tools[open], .paper-actions[open], .folder-actions[open]');
   if (referenceTools) {
     referenceTools.open = false;
@@ -4935,6 +5010,7 @@ dialog.addEventListener('close', () => {
   if (dialog.open) return;
   if (state.dialog === 'bibliography-import') state.bibliographyImportDraft = null;
   if (state.dialog === 'paper-removal') state.referenceRemoval = null;
+  if (state.dialog === 'arxiv-batch') state.arxivBatch = null;
   if (['move-folder', 'rename-folder', 'delete-folder'].includes(state.dialog)) state.folderAction = null;
   if (state.dialog === 'edit') state.editDraft = null;
   if (state.dialog === 'export') state.exportDraft = null;

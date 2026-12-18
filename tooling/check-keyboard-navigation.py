@@ -1896,6 +1896,75 @@ def check_arxiv_download(browser, url):
     page.close()
 
 
+def check_arxiv_batch_download(browser, url):
+    page = browser.new_page(viewport={"width": 1360, "height": 800})
+    page.add_init_script(FIXTURE + """
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      const attached = new Set();
+      window.arxivBatchRequests = [];
+      window.__TAURI_INTERNALS__.invoke = async (name, args) => {
+        if (name === 'research_action' && args.action.type === 'downloadArxivPdf') {
+          const id = args.action.reference;
+          window.arxivBatchRequests.push(id);
+          if (id === 'missing') throw 'No confirmed arXiv version was found for this DOI.';
+          if (id === 'slow') await new Promise(resolve => { window.finishArxiv = resolve; });
+          attached.add(id);
+          return true;
+        }
+        const result = await invoke(name, args);
+        if (name === 'library_snapshot') {
+          const base = result.references[0];
+          const create = (id, title, doi) => ({...base, id, title,
+            fields:{date:'2025', DOI:doi}, annotations:[],
+            attachments: attached.has(id) ? [{...base.attachments[0], id:'pdf-'+id}] : []});
+          result.references.push(
+            create('success','Alpha available','10.48550/arxiv.2305.18290'),
+            create('missing','Beta unavailable','10.1234/unknown'),
+            create('later','Gamma available','10.48550/arxiv.2305.18291'),
+            create('no-doi','No identifier',''),
+            create('slow','Z slow download','10.48550/arxiv.2305.18292'),
+            create('last','ZZ last download','10.48550/arxiv.2305.18293')
+          );
+        }
+        return result;
+      };
+    """)
+    page.goto(url)
+    rows = page.locator('.paper-row')
+    expect(rows).to_have_count(7)
+    page.locator('[data-desktop=sort-column][data-value=Title]').click()
+    rows.filter(has_text='Alpha available').click()
+    rows.filter(has_text='No identifier').click(modifiers=['Shift'])
+    rows.filter(has_text='Alpha available').click(button='right')
+    menu = page.get_by_role('menu')
+    menu.get_by_role('menuitem', name='Download arXiv PDFs').click()
+    dialog = page.get_by_role('dialog', name='Download arXiv PDFs')
+    expect(dialog.get_by_role('button', name='Done')).to_be_visible()
+    expect(dialog.get_by_role('status')).to_have_text('3 of 3 checked · 2 attached · 1 unavailable or failed')
+    expect(dialog.get_by_text('2 selected papers skipped', exact=False)).to_be_visible()
+    dialog.get_by_text('View unavailable PDFs and errors').click()
+    expect(dialog.get_by_text('Beta unavailable')).to_be_visible()
+    assert page.evaluate('window.arxivBatchRequests') == ['success','missing','later']
+    dialog.get_by_role('button', name='Done').click()
+    rows.filter(has_text='Alpha available').click()
+    expect(page.get_by_role('button', name='Read paper')).to_be_visible()
+
+    rows.filter(has_text='Beta unavailable').click()
+    rows.filter(has_text='Z slow download').click(modifiers=['Control'])
+    rows.filter(has_text='ZZ last download').click(modifiers=['Control'])
+    rows.filter(has_text='Beta unavailable').click(button='right')
+    menu.get_by_role('menuitem', name='Download arXiv PDFs').click()
+    page.wait_for_function('window.finishArxiv !== undefined')
+    dialog.get_by_role('button', name='Stop after current paper').click()
+    page.evaluate('window.finishArxiv()')
+    expect(dialog.get_by_role('button', name='Done')).to_be_visible()
+    expect(dialog.get_by_role('status')).to_have_text('2 of 3 checked · 1 attached · 1 unavailable or failed')
+    expect(dialog.get_by_text('1 paper left unchecked.')).to_be_visible()
+    assert 'last' not in page.evaluate('window.arxivBatchRequests')
+    dialog.get_by_role('button', name='Done').click()
+    page.close()
+
+
 def check_reference_deletion(browser, url):
     page = browser.new_page(viewport={"width": 1360, "height": 800})
     page.add_init_script(FIXTURE + """
@@ -3069,6 +3138,8 @@ def main():
         check_context_menus(browser, url)
         print("Context menus, keyboard navigation, folder rename, PDF copy and highlight passed")
         check_arxiv_download(browser, url)
+        check_arxiv_batch_download(browser, url)
+        print("Batch arXiv recovery passed filtering, progress, failure continuation and stop controls")
         check_reference_deletion(browser, url)
         print("Single folder removal, confirmed library deletion and bulk deletion passed")
         check_github_repository(browser, url)
