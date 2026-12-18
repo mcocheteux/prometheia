@@ -1,6 +1,10 @@
+#[cfg(target_os = "linux")]
+mod activation;
 mod bibliography;
+mod hayro_backend;
 mod icons;
 mod input;
+mod linked_bibliography;
 mod logic;
 mod pdfium_backend;
 mod reader;
@@ -44,9 +48,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         PathBuf::from(first)
     };
-    let intent = args
-        .next()
-        .and_then(|argument| argument.to_str().and_then(research::startup_intent));
+    let argument = args.next().and_then(|argument| argument.into_string().ok());
+    let intent = argument.as_deref().and_then(research::startup_intent);
+    #[cfg(target_os = "linux")]
+    let activation = match activation::Activation::register(&directory, argument.as_deref())? {
+        activation::Registration::Primary(activation) => Some(activation),
+        activation::Registration::Forwarded => return Ok(()),
+        activation::Registration::Disabled => None,
+    };
     let library = Library::open(&directory)?;
     let catalog = library.snapshot()?;
     let research = library.research()?;
@@ -76,6 +85,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cx.new(|cx| {
                     let mut workspace =
                         Workspace::new(library, directory, catalog, research, window, cx);
+                    #[cfg(target_os = "linux")]
+                    if let Some(activation) = activation {
+                        workspace.watch_activation(activation, window, cx);
+                    }
                     if let Some(intent) = intent {
                         workspace.apply_intent(intent, window, cx);
                     }

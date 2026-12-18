@@ -1,7 +1,9 @@
 use crate::{
     icons::icon,
     input::TextInput,
-    reader::{LinkTarget, PageImage, ReaderInfo, ReaderTab, render_page, render_thumbnail},
+    reader::{
+        LinkTarget, PageImage, ReaderInfo, ReaderTab, Renderer, render_page, render_thumbnail,
+    },
     research::{ResearchAction, execute},
     theme::{Appearance, Theme, button, heading, quiet_button, rule, text},
 };
@@ -22,7 +24,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 const REFERENCE_FIELDS: [(&str, &str); 16] = [
@@ -90,7 +92,7 @@ enum FormKind {
     ),
     Project(Option<i64>),
     ProjectFolder(i64),
-    ProjectClip(String, usize, Vec<[f64; 4]>),
+    ProjectClip(String, usize, Vec<[f64; 4]>, String),
     ProjectEvidence(String, usize, Option<(i64, i64)>),
     DeleteProjectItem(i64, i64, bool),
     Highlight(String),
@@ -100,6 +102,8 @@ enum FormKind {
     SavedSearch,
     JumpPage,
     Citation(Vec<String>),
+    CitationKey(String),
+    CitingWorks,
     DuplicateReview(Arc<crate::logic::DuplicateResolution>),
     MergePair(String, String),
     Import(Arc<ZoteroDraft>),
@@ -111,9 +115,30 @@ enum FormKind {
     Cloud,
     CloudQuestion,
     Backup,
+    BackupReview(PathBuf, bool),
+    SyncConflicts,
+    DisconnectSync,
     Help,
     Proposal(String),
 }
+#[derive(Clone)]
+enum UndoAction {
+    FolderMove(Value),
+    Highlight(String),
+    Note(String),
+}
+
+struct ProposalSelection {
+    draft: prometheia_library::AgentProjectDraft,
+    papers: BTreeSet<String>,
+    searches: BTreeSet<usize>,
+    evidence: BTreeSet<usize>,
+    removals: BTreeSet<String>,
+    move_papers: bool,
+    rename: bool,
+    fields: Vec<Vec<Entity<TextInput>>>,
+}
+
 struct ZoteroDraft {
     source: PathBuf,
     linked_base: Option<PathBuf>,
@@ -176,6 +201,9 @@ struct Preferences {
     recent: Vec<String>,
     positions: BTreeMap<String, usize>,
     citation_style: String,
+    renderer: Renderer,
+    automatic_index: bool,
+    capture_metrics: bool,
 }
 impl Preferences {
     fn load(path: &std::path::Path) -> Self {
@@ -191,6 +219,15 @@ impl Preferences {
             },
             recent: serde_json::from_value(v["recent"].clone()).unwrap_or_default(),
             positions: serde_json::from_value(v["positions"].clone()).unwrap_or_default(),
+            renderer: Renderer::selectable(
+                std::env::var("PROMETHEIA_PDF_RENDERER")
+                    .ok()
+                    .as_deref()
+                    .or_else(|| v["pdfRenderer"].as_str())
+                    .unwrap_or("PDFium"),
+            ),
+            automatic_index: v["automaticIndex"].as_bool().unwrap_or(false),
+            capture_metrics: v["captureMetrics"].as_bool().unwrap_or(true),
             citation_style: v["citationStyle"]
                 .as_str()
                 .filter(|style| matches!(*style, "apa" | "harvard1" | "vancouver"))
@@ -200,13 +237,15 @@ impl Preferences {
     }
     fn save(&self, path: &std::path::Path) {
         if let Ok(bytes) = serde_json::to_vec(
-            &json!({"appearance":self.appearance.name(),"recent":self.recent,"positions":self.positions,"citationStyle":self.citation_style}),
+            &json!({"appearance":self.appearance.name(),"recent":self.recent,"positions":self.positions,"citationStyle":self.citation_style,"pdfRenderer":self.renderer.name(),"automaticIndex":self.automatic_index,"captureMetrics":self.capture_metrics}),
         ) {
             let _ = std::fs::write(path.join("gpui-ui.json"), bytes);
         }
     }
 }
 pub struct Workspace {
+    linked_bibtex: Arc<Mutex<crate::linked_bibliography::LinkedBibliography>>,
+    linked_status: Vec<crate::linked_bibliography::Link>,
     library: Library,
     directory: PathBuf,
     catalog: Snapshot,
@@ -233,8 +272,11 @@ pub struct Workspace {
     dialog: Option<Form>,
     menu: Option<Menu>,
     status: String,
+    undo: Option<UndoAction>,
     busy: bool,
     pdf_hits: Vec<PdfHit>,
+    pdf_has_more: bool,
+    pdf_loading: bool,
     pdf_match_mode: PdfMatchMode,
     pdf_search_revision: u64,
     search_pdf: bool,
@@ -243,6 +285,7 @@ pub struct Workspace {
     annotations_open: bool,
     contents_open: bool,
     selected_words: Option<(usize, Vec<usize>)>,
+    selected_region: Option<(usize, [f64; 4])>,
     reader_find: Entity<TextInput>,
     reader_find_query: String,
     reader_find_hits: Vec<usize>,
@@ -257,12 +300,21 @@ pub struct Workspace {
     map_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     map_drag: Option<(f32, f32)>,
     project: Option<i64>,
+    proposal_selection: Option<ProposalSelection>,
+    related_seed: Option<String>,
+    related_connection: String,
     cloud: Arc<prometheia_library::cloud::CloudSetup>,
     cloud_question: Value,
     settings_agent: Option<AgentDraft>,
     stats: Option<Value>,
     settings_sync: Value,
-    inspect_citation: Option<(String, Value)>,
+    sync_choices: BTreeMap<String, prometheia_library::SyncSide>,
+    restored_directory: Option<PathBuf>,
+    doi_candidates: Vec<Value>,
+    citations: Value,
+    repository: Option<(String, Option<String>)>,
+    pdf_index_status: Value,
+    indexing: bool,
 }
 struct AgentDraft {
     enabled: bool,
@@ -290,7 +342,16 @@ impl Workspace {
             .detach();
         cx.observe(&reader_find, |this, _, cx| this.reader_find_changed(cx))
             .detach();
+        let linked_bibtex = Arc::new(Mutex::new(
+            crate::linked_bibliography::LinkedBibliography::new(&directory),
+        ));
+        let linked_status = linked_bibtex
+            .lock()
+            .map(|state| state.links())
+            .unwrap_or_default();
         let mut this = Self {
+            linked_bibtex,
+            linked_status,
             library,
             directory,
             catalog: merge_catalog(catalog, &research.merged),
@@ -317,8 +378,11 @@ impl Workspace {
             dialog: None,
             menu: None,
             status: String::new(),
+            undo: None,
             busy: false,
             pdf_hits: vec![],
+            pdf_has_more: false,
+            pdf_loading: false,
             pdf_match_mode: PdfMatchMode::All,
             pdf_search_revision: 0,
             search_pdf: false,
@@ -327,6 +391,7 @@ impl Workspace {
             annotations_open: true,
             contents_open: false,
             selected_words: None,
+            selected_region: None,
             reader_find,
             reader_find_query: String::new(),
             reader_find_hits: vec![],
@@ -345,18 +410,30 @@ impl Workspace {
             map_bounds: Rc::new(RefCell::new(None)),
             map_drag: None,
             project: None,
+            proposal_selection: None,
+            related_seed: None,
+            related_connection: "related".into(),
             cloud: Arc::new(prometheia_library::cloud::CloudSetup::default()),
             cloud_question: Value::Null,
             settings_agent: None,
             stats: None,
             settings_sync: Value::Null,
-            inspect_citation: None,
+            sync_choices: BTreeMap::new(),
+            restored_directory: None,
+            doi_candidates: Vec::new(),
+            citations: Value::Null,
+            repository: None,
+            pdf_index_status: Value::Null,
+            indexing: false,
         };
         this.index();
         this.filter();
         this.apply_theme(cx);
         this.request_thumbnail(cx);
         this.request_recent_thumbnail(cx);
+        this.refresh_linked_bibtex(None, cx);
+        this.schedule_sync(cx);
+        this.schedule_library_updates(cx);
         this
     }
 
@@ -497,7 +574,9 @@ impl Workspace {
                 self.index();
                 self.filter();
                 self.stats = None;
+                self.repository = None;
                 self.request_thumbnail(cx);
+                self.refresh_linked_bibtex(None, cx);
             }
             (Err(error), _) | (_, Err(error)) => self.status = error.to_string(),
         }
@@ -520,35 +599,76 @@ impl Workspace {
     fn refresh_pdf_hits(&mut self, cx: &mut Context<Self>) {
         self.pdf_search_revision += 1;
         self.pdf_hits.clear();
+        self.pdf_has_more = false;
+        self.pdf_loading = false;
         if !self.query.trim().is_empty() {
-            let revision = self.pdf_search_revision;
-            let library = self.library.clone();
-            let query = self.query.clone();
-            let folder = self.folder.clone();
-            let mode = self.pdf_match_mode;
-            let work = cx.background_spawn(async move {
-                library
-                    .search_pdf_index_with_mode(&query, folder.as_deref(), mode)
-                    .map_err(|e| e.to_string())
-            });
-            cx.spawn(async move |entity, cx| {
-                let result = work.await;
-                let _ = entity.update(cx, |this, cx| {
-                    if revision == this.pdf_search_revision {
-                        if let Ok(hits) = result {
-                            this.pdf_hits = hits;
-                            this.search_pdf = this.search_pdf
-                                || (this.visible.is_empty() && !this.pdf_hits.is_empty());
-                        }
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
+            self.load_pdf_page(cx);
         }
         cx.notify();
     }
+
+    fn load_pdf_page(&mut self, cx: &mut Context<Self>) {
+        if self.pdf_loading || self.query.trim().is_empty() {
+            return;
+        }
+        self.pdf_loading = true;
+        let revision = self.pdf_search_revision;
+        let offset = self.pdf_hits.len();
+        let library = self.library.clone();
+        let query = self.query.clone();
+        let folder = self.folder.clone();
+        let mode = self.pdf_match_mode;
+        let work = cx.background_spawn(async move {
+            library
+                .search_pdf_page(&query, folder.as_deref(), mode, offset)
+                .map_err(|error| error.to_string())
+        });
+        cx.spawn(async move |entity, cx| {
+            let result = work.await;
+            let _ = entity.update(cx, |this, cx| {
+                if revision != this.pdf_search_revision {
+                    return;
+                }
+                this.pdf_loading = false;
+                match result {
+                    Ok(page) => {
+                        this.pdf_hits.extend(page.hits);
+                        this.pdf_has_more = page.has_more;
+                        this.search_pdf = this.search_pdf
+                            || (this.visible.is_empty() && !this.pdf_hits.is_empty());
+                    }
+                    Err(error) => this.status = error,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn request_thumbnail(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.paper().map(|paper| paper.id.clone()) {
+            if !self.repository.as_ref().is_some_and(|(key, _)| key == &id) {
+                self.repository = Some((id.clone(), None));
+                let library = self.library.clone();
+                let key = id.clone();
+                let task = cx.background_spawn(async move {
+                    library.reference_github_repository(&key).ok().flatten()
+                });
+                cx.spawn(async move |entity, cx| {
+                    let result = task.await;
+                    let _ = entity.update(cx, |this, cx| {
+                        if this.repository.as_ref().is_some_and(|(key, _)| key == &id) {
+                            this.repository = Some((id, result));
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+        } else {
+            self.repository = None;
+        }
+
         let Some((id, path)) = self
             .paper()
             .and_then(|p| p.attachments.iter().find(|a| a.available))
@@ -570,11 +690,14 @@ impl Workspace {
         }
         self.thumbnail_pending = Some(id.clone());
         self.thumbnail = None;
-        let work = cx.background_spawn(async move { render_thumbnail(&path, 1) });
+        let renderer = self.preferences.renderer;
+        let work = cx.background_spawn(async move { render_thumbnail(&path, 1, renderer) });
         cx.spawn(async move |weak, cx| {
             let result = work.await;
             let _ = weak.update(cx, |this, cx| {
-                if this.thumbnail_pending.as_ref() == Some(&id) {
+                if this.thumbnail_pending.as_ref() == Some(&id)
+                    && this.preferences.renderer == renderer
+                {
                     this.thumbnail_pending = None;
                     if let Ok(image) = result {
                         this.thumbnail = Some((id, image));
@@ -612,11 +735,14 @@ impl Workspace {
             return;
         }
         self.recent_thumbnail_pending = Some(key.clone());
-        let task = cx.background_spawn(async move { render_thumbnail(&path, page) });
+        let renderer = self.preferences.renderer;
+        let task = cx.background_spawn(async move { render_thumbnail(&path, page, renderer) });
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             let _ = weak.update(cx, |this, cx| {
-                if this.recent_thumbnail_pending.as_ref() == Some(&key) {
+                if this.recent_thumbnail_pending.as_ref() == Some(&key)
+                    && this.preferences.renderer == renderer
+                {
                     this.recent_thumbnail_pending = None;
                     if let Ok(image) = result {
                         this.recent_thumbnail = Some((key.0, key.1, image));
@@ -721,6 +847,9 @@ impl Workspace {
                         this.status = message;
                         this.dialog = None;
                         this.reload(cx);
+                        if this.view == View::Settings {
+                            this.refresh_settings(cx);
+                        }
                     }
                     Err(message) => {
                         this.status = message.clone();
@@ -734,6 +863,57 @@ impl Workspace {
         })
         .detach();
     }
+    fn undoable<F>(&mut self, label: &str, cx: &mut Context<Self>, work: F)
+    where
+        F: FnOnce(Library) -> Result<(String, UndoAction), String> + Send + 'static,
+    {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.status = label.into();
+        cx.notify();
+        let library = self.library.clone();
+        let task = cx.background_spawn(async move { work(library) });
+        cx.spawn(async move |entity, cx| {
+            let result = task.await;
+            let _ = entity.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok((message, undo)) => {
+                        this.status = message;
+                        this.undo = Some(undo);
+                        this.dialog = None;
+                        this.reload(cx);
+                    }
+                    Err(error) => this.status = error,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn undo_last(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(undo) = self.undo.clone() else {
+            return;
+        };
+        self.undo = None;
+        self.launch_task("Undoing change…", cx, move |library| {
+            match undo {
+                UndoAction::FolderMove(receipt) => library.undo_folder_move(
+                    serde_json::from_value(receipt).map_err(|error| error.to_string())?,
+                ),
+                UndoAction::Highlight(id) => library.restore_highlight(&id),
+                UndoAction::Note(id) => library.restore_reader_note(&id),
+            }
+            .map_err(|error| error.to_string())?;
+            Ok("Change undone.".into())
+        });
+    }
+
     fn make_form(
         &mut self,
         kind: FormKind,
@@ -754,7 +934,7 @@ impl Workspace {
                         field.background = theme.surface;
                         field.foreground = theme.ink;
                         field.muted = theme.muted;
-                        field.masked = label == "Password";
+                        field.masked = matches!(label, "Password" | "Client secret");
                         field
                     }),
                 )
@@ -764,6 +944,7 @@ impl Workspace {
             first.read(cx).focus_handle(cx).focus(window, cx);
         }
         self.menu = None;
+        self.doi_candidates.clear();
         self.dialog = Some(Form {
             kind,
             title: title.to_owned(),
@@ -775,13 +956,59 @@ impl Workspace {
         cx.notify();
     }
     fn close_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if matches!(
+            self.dialog.as_ref().map(|form| &form.kind),
+            Some(FormKind::CloudQuestion | FormKind::Cloud)
+        ) {
+            let cloud = self.cloud.clone();
+            cx.background_spawn(async move {
+                let _ = cloud.cancel();
+            })
+            .detach();
+        } else if self.busy {
             return;
         }
         self.dialog = None;
         self.menu = None;
         self.focus.focus(window, cx);
         cx.notify();
+    }
+    #[cfg(target_os = "linux")]
+    pub fn watch_activation(
+        &mut self,
+        activation: crate::activation::Activation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let mut pending = std::collections::VecDeque::new();
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                while let Some(argument) = activation.receive() {
+                    pending.push_back(argument);
+                }
+                if !pending.is_empty()
+                    && this
+                        .update_in(cx, |this, window, cx| {
+                            window.activate_window();
+                            if !this.busy && this.dialog.is_none() {
+                                if let Some(intent) = pending
+                                    .pop_front()
+                                    .and_then(|argument| crate::research::startup_intent(&argument))
+                                {
+                                    this.apply_intent(intent, window, cx);
+                                }
+                            }
+                        })
+                        .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
     pub fn apply_intent(&mut self, intent: Value, window: &mut Window, cx: &mut Context<Self>) {
         let intent = crate::research::for_active_library(intent, &self.directory);
@@ -889,6 +1116,44 @@ impl Workspace {
             cx,
         );
     }
+    fn search_form_title(&mut self, cx: &mut Context<Self>) {
+        let title = self
+            .form_values(cx)
+            .get("Title")
+            .cloned()
+            .unwrap_or_default();
+        let query = title.clone();
+        let task = cx.background_spawn(async move {
+            crate::doi::search_title(&query)
+                .and_then(|rows| serde_json::to_value(rows).map_err(|error| error.to_string()))
+        });
+        self.doi_candidates.clear();
+        self.status = "Searching Crossref…".into();
+        cx.notify();
+        cx.spawn(async move |entity, cx| {
+            let result = task.await;
+            let _ = entity.update(cx, |this, cx| {
+                if this.form_values(cx).get("Title") != Some(&title) {
+                    return;
+                }
+                match result {
+                    Ok(rows) => {
+                        this.doi_candidates = rows.as_array().cloned().unwrap_or_default();
+                        this.status = if this.doi_candidates.is_empty() {
+                            "No matching publications."
+                        } else {
+                            "Choose a matching publication."
+                        }
+                        .into();
+                    }
+                    Err(error) => this.status = error,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn lookup_form_doi(&mut self, cx: &mut Context<Self>) {
         let doi = self.form_values(cx).get("DOI").cloned().unwrap_or_default();
         let library = self.library.clone();
@@ -903,7 +1168,12 @@ impl Workspace {
             let _ = entity.update(cx, |this, cx| {
                 match result {
                     Ok(metadata) => {
-                        if let Some(form) = this.dialog.as_mut() {
+                        if let Some(form) = this.dialog.as_mut().filter(|form| {
+                            matches!(
+                                form.kind,
+                                FormKind::Add | FormKind::Edit(_) | FormKind::Capture
+                            )
+                        }) {
                             for (label, input) in &form.fields {
                                 let field = match label.as_str() {
                                     "Title" => "title",
@@ -983,9 +1253,17 @@ impl Workspace {
                     .checked
                     .then(|| get("PDF URL"))
                     .filter(|url| !url.trim().is_empty());
+                let metrics = self.preferences.capture_metrics;
                 self.launch_task("Saving browser capture…", cx, move |library| {
-                    execute(library, ResearchAction::Capture { source, download })
-                        .map_err(|error| error.to_string())?;
+                    let doi = source.doi.clone();
+                    execute(
+                        library.clone(),
+                        ResearchAction::Capture { source, download },
+                    )
+                    .map_err(|error| error.to_string())?;
+                    if metrics && !doi.trim().is_empty() {
+                        let _ = crate::doi::metrics(&library, &doi, true);
+                    }
                     Ok("Paper saved.".into())
                 });
             }
@@ -1052,16 +1330,30 @@ impl Workspace {
                 });
             }
             FormKind::File(ids, from) => {
-                let Some(to) = choice else { return };
-                self.launch_task("Filing papers…", cx, move |l| {
-                    if let Some(from) = from {
-                        l.move_references_between_collections(&ids, &from, &to)
-                            .map_err(|e| e.to_string())?;
-                    } else {
-                        l.file_references(&ids, &to).map_err(|e| e.to_string())?;
-                    }
-                    Ok("Papers filed.".into())
-                });
+                let Some(to) = choice else {
+                    return;
+                };
+                if let Some(from) = from {
+                    self.undoable("Moving papers…", cx, move |library| {
+                        let receipt = library
+                            .move_references_with_undo(&ids, &from, &to)
+                            .map_err(|error| error.to_string())?;
+                        let message = format!("{} papers moved.", receipt.changed);
+                        Ok((
+                            message,
+                            UndoAction::FolderMove(
+                                serde_json::to_value(receipt).map_err(|error| error.to_string())?,
+                            ),
+                        ))
+                    });
+                } else {
+                    self.launch_task("Filing papers…", cx, move |library| {
+                        library
+                            .file_references(&ids, &to)
+                            .map_err(|error| error.to_string())?;
+                        Ok("Papers filed.".into())
+                    });
+                }
             }
             FormKind::DeleteFolder(id) => {
                 self.folder = None;
@@ -1121,18 +1413,18 @@ impl Workspace {
                 });
             }
             FormKind::DeleteHighlight(id) => {
-                self.launch_task("Removing highlight…", cx, move |library| {
+                self.undoable("Removing highlight…", cx, move |library| {
                     library
                         .remove_highlight(&id)
                         .map_err(|error| error.to_string())?;
-                    Ok("Highlight removed.".into())
+                    Ok(("Highlight removed.".into(), UndoAction::Highlight(id)))
                 })
             }
-            FormKind::DeleteNote(id) => self.launch_task("Removing note…", cx, move |library| {
+            FormKind::DeleteNote(id) => self.undoable("Removing note…", cx, move |library| {
                 library
                     .remove_reader_note(&id)
                     .map_err(|error| error.to_string())?;
-                Ok("Note removed.".into())
+                Ok(("Note removed.".into(), UndoAction::Note(id)))
             }),
             FormKind::ProjectFolder(project) => {
                 let Some(folder) = choice else {
@@ -1150,7 +1442,7 @@ impl Workspace {
                     Ok("Project folder updated.".into())
                 });
             }
-            FormKind::ProjectClip(attachment, page, rects) => {
+            FormKind::ProjectClip(attachment, page, rects, image) => {
                 let Some(project) = choice.and_then(|id| id.parse::<i64>().ok()) else {
                     self.status = "Choose a project.".into();
                     cx.notify();
@@ -1163,7 +1455,7 @@ impl Workspace {
                     },
                     rects,
                     text: get("Clip"),
-                    image: String::new(),
+                    image,
                 };
                 self.launch_task("Saving project clip…", cx, move |library| {
                     library
@@ -1331,10 +1623,76 @@ impl Workspace {
                     Ok("References combined.".into())
                 });
             }
+            FormKind::SyncConflicts => {
+                let conflicts = self.settings_sync["issue"]["fields"]
+                    .as_array()
+                    .map(Vec::len)
+                    .unwrap_or_default();
+                if self.sync_choices.len() != conflicts {
+                    self.status = "Choose a version for every conflict.".into();
+                    cx.notify();
+                    return;
+                }
+                self.begin_sync(self.sync_choices.clone(), true, cx);
+            }
+            FormKind::DisconnectSync => {
+                self.launch_task("Disconnecting storage…", cx, move |library| {
+                    library
+                        .configure_sync(None, false)
+                        .map_err(|error| error.to_string())?;
+                    Ok("Storage disconnected.".into())
+                });
+            }
+            FormKind::BackupReview(path, _) => self.restore_backup_new(path, cx),
             FormKind::AgentAccess => self.save_agent(cx),
             FormKind::Cloud => self.start_cloud(fields, cx),
             FormKind::CloudQuestion => self.answer_cloud(get("Answer"), cx),
-            FormKind::Citation(_) | FormKind::Backup | FormKind::Help | FormKind::Proposal(_) => {
+            FormKind::Proposal(id) => {
+                let Some(selection) = self.proposal_selection.as_ref() else {
+                    return;
+                };
+                let selected = selection
+                    .evidence
+                    .iter()
+                    .filter_map(|index| {
+                        let fields = selection.fields.get(*index)?;
+                        Some(prometheia_library::ReviewedEvidence {
+                            index: *index,
+                            method: fields[0].read(cx).value().into(),
+                            sample: fields[1].read(cx).value().into(),
+                            finding: fields[2].read(cx).value().into(),
+                            limitation: fields[3].read(cx).value().into(),
+                        })
+                    })
+                    .collect();
+                let review = prometheia_library::ProposalReview {
+                    name: get("Name"),
+                    paper_ids: selection.papers.iter().cloned().collect(),
+                    searches: selection.searches.iter().copied().collect(),
+                    evidence: selected,
+                    rename_to: selection.rename.then(|| get("Rename to")),
+                    move_papers: selection.move_papers,
+                    remove_paper_ids: selection.removals.iter().cloned().collect(),
+                };
+                self.launch_task("Applying reviewed proposal…", cx, move |library| {
+                    library
+                        .apply_project_proposal(&id, review)
+                        .map_err(|error| error.to_string())?;
+                    Ok("Proposal applied.".into())
+                });
+            }
+            FormKind::CitationKey(id) => {
+                let key = get("Citation key");
+                self.close_form(window, cx);
+                self.linked_task(
+                    move |state, library| {
+                        state.rename_key(library, &id, &key)?;
+                        Ok("Citation key updated.".into())
+                    },
+                    cx,
+                );
+            }
+            FormKind::Citation(_) | FormKind::CitingWorks | FormKind::Backup | FormKind::Help => {
                 self.close_form(window, cx)
             }
         }
@@ -1699,6 +2057,184 @@ impl Workspace {
             .into())
         });
     }
+    fn linked_task<F>(&mut self, work: F, cx: &mut Context<Self>)
+    where
+        F: FnOnce(
+                &mut crate::linked_bibliography::LinkedBibliography,
+                &Library,
+            ) -> Result<String, String>
+            + Send
+            + 'static,
+    {
+        let linked = self.linked_bibtex.clone();
+        let library = self.library.clone();
+        let task = cx.background_spawn(async move {
+            let mut state = linked
+                .lock()
+                .map_err(|_| "Linked bibliography unavailable.".to_owned())?;
+            let result = work(&mut state, &library);
+            Ok::<_, String>((state.links(), result))
+        });
+        cx.spawn(async move |entity, cx| {
+            let result = task.await;
+            let _ = entity.update(cx, |this, cx| {
+                match result {
+                    Ok((links, result)) => {
+                        this.linked_status = links;
+                        match result {
+                            Ok(message) if !message.is_empty() => this.status = message,
+                            Err(error) => this.status = error,
+                            _ => {}
+                        }
+                    }
+                    Err(error) => this.status = error,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn refresh_linked_bibtex(&mut self, retry: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.linked_status.is_empty() {
+            return;
+        }
+        self.linked_task(
+            move |state, library| {
+                state.refresh(library, retry.as_deref())?;
+                Ok(String::new())
+            },
+            cx,
+        );
+    }
+
+    fn link_bibtex(&mut self, cx: &mut Context<Self>) {
+        let collection = self.folder.clone();
+        let prompt = cx.prompt_for_new_path(&self.directory, Some("references.bib"));
+        cx.spawn(async move |entity, cx| {
+            let Ok(Ok(Some(path))) = prompt.await else {
+                return;
+            };
+            let _ = entity.update(cx, |this, cx| {
+                this.linked_task(
+                    move |state, library| {
+                        state.link(library, path, collection)?;
+                        Ok("Bibliography linked.".into())
+                    },
+                    cx,
+                )
+            });
+        })
+        .detach();
+    }
+
+    fn copy_writing_key(&mut self, latex: bool, cx: &mut Context<Self>) {
+        let Some(id) = self.citation_ids().first().cloned() else {
+            return;
+        };
+        let library = self.library.clone();
+        let linked = self.linked_bibtex.clone();
+        let task = cx.background_spawn(async move {
+            linked
+                .lock()
+                .map_err(|_| "Linked bibliography unavailable.".to_owned())?
+                .key(&library, &id)
+        });
+        cx.spawn(async move |entity, cx| {
+            let result = task.await;
+            let _ = entity.update(cx, |this, cx| {
+                match result {
+                    Ok(key) => {
+                        let formatted = if latex {
+                            format!("\\cite{{{key}}}")
+                        } else {
+                            format!("[@{key}]")
+                        };
+                        cx.write_to_clipboard(ClipboardItem::new_string(formatted));
+                        this.status = "Citation key copied.".into();
+                    }
+                    Err(error) => this.status = error,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn linked_settings(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let t = self.theme();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(heading("Linked BibTeX", 16., t))
+            .child(text(
+                "Automatically update a bibliography for your library or selected folder.",
+                13.,
+                t.muted,
+            ))
+            .child(
+                button(
+                    "link-bibtex",
+                    "Link new BibTeX file",
+                    Some("link"),
+                    t,
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.link_bibtex(cx))),
+            )
+            .children(self.linked_status.iter().enumerate().map(|(index, link)| {
+                let retry = link.path.clone();
+                let unlink = link.path.clone();
+                div()
+                    .border_b_1()
+                    .border_color(rgb(t.line))
+                    .pb_2()
+                    .child(text(link.path.display().to_string(), 13., t.ink))
+                    .child(text(
+                        link.collection
+                            .as_ref()
+                            .and_then(|id| {
+                                self.catalog
+                                    .collections
+                                    .iter()
+                                    .find(|folder| &folder.id == id)
+                            })
+                            .map(|folder| folder.name.clone())
+                            .unwrap_or_else(|| "Entire library".into()),
+                        12.,
+                        t.muted,
+                    ))
+                    .when(link.error.is_some(), |node| {
+                        node.child(text(link.error.clone().unwrap_or_default(), 12., t.danger))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                quiet_button(("bibtex-retry", index), "Refresh", Some("rotate"), t)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.refresh_linked_bibtex(Some(retry.clone()), cx)
+                                    })),
+                            )
+                            .child(
+                                quiet_button(("bibtex-unlink", index), "Unlink", Some("close"), t)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let path = unlink.clone();
+                                        this.linked_task(
+                                            move |state, _| {
+                                                state.unlink(&path)?;
+                                                Ok("Bibliography unlinked; file preserved.".into())
+                                            },
+                                            cx,
+                                        );
+                                    })),
+                            ),
+                    )
+            }))
+    }
+
     fn citation_ids(&self) -> Vec<String> {
         match self.dialog.as_ref().map(|form| &form.kind) {
             Some(FormKind::Citation(ids)) => ids.clone(),
@@ -1922,8 +2458,9 @@ impl Workspace {
         let library = self.library.clone();
         self.status = "Opening PDF…".into();
         cx.notify();
+        let renderer = self.preferences.renderer;
         let task = cx.background_spawn(async move {
-            ReaderInfo::new(&library, &id, &paper, &title, &filename, page)
+            ReaderInfo::new(&library, &id, &paper, &title, &filename, page, renderer)
         });
         cx.spawn(async move |entity, cx| {
             let result = task.await;
@@ -1972,6 +2509,7 @@ impl Workspace {
             });
         }
         self.selected_words = None;
+        self.selected_region = None;
         self.record_reading();
         cx.notify();
     }
@@ -2005,7 +2543,9 @@ impl Workspace {
         tab.images
             .retain(|page, _| *page + 4 >= first && *page <= last + 4);
         for (page, path, id, revision, rotation) in jobs {
-            let task = cx.background_spawn(async move { render_page(&path, page, rotation) });
+            let renderer = self.preferences.renderer;
+            let task =
+                cx.background_spawn(async move { render_page(&path, page, rotation, renderer) });
             cx.spawn(async move |entity, cx| {
                 let result = task.await;
                 let _ = entity.update(cx, |this, cx| {
@@ -2037,6 +2577,7 @@ impl Workspace {
         self.reader_find
             .update(cx, |input, cx| input.set_value("", cx));
         self.selected_words = None;
+        self.selected_region = None;
     }
 
     fn reader_find_changed(&mut self, cx: &mut Context<Self>) {
@@ -2054,10 +2595,34 @@ impl Workspace {
             return;
         }
         let path = tab.path.clone();
-        let query = self.reader_find_query.to_lowercase();
+        let query = self
+            .reader_find_query
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
         let requested_query = self.reader_find_query.clone();
         let id = tab.attachment.clone();
         let task = cx.background_spawn(async move {
+            if let Some(Ok(document)) = crate::pdfium_backend::open(&path) {
+                let hits = document
+                    .pages()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, page)| {
+                        page.text().ok().is_some_and(|text| {
+                            text.all()
+                                .split_whitespace()
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                                .to_lowercase()
+                                .contains(&query)
+                        })
+                    })
+                    .map(|(index, _)| index + 1)
+                    .collect();
+                return Some(hits);
+            }
             let output = std::process::Command::new("pdftotext")
                 .arg(path)
                 .arg("-")
@@ -2132,6 +2697,499 @@ impl Workspace {
             cx,
         );
     }
+    fn schedule_library_updates(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |entity, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(10))
+                    .await;
+                let Ok(Some((library, directory, automatic, settings))) =
+                    entity.update(cx, |this, _| {
+                        (!this.busy && !this.indexing && this.dialog.is_none()).then(|| {
+                            (
+                                this.library.clone(),
+                                this.directory.clone(),
+                                this.preferences.automatic_index,
+                                this.view == View::Settings,
+                            )
+                        })
+                    })
+                else {
+                    if entity.update(cx, |_, _| {}).is_err() {
+                        break;
+                    }
+                    continue;
+                };
+                let snapshot = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let notes = Library::latest_agent_note(&directory).ok();
+                        let downloads = Library::latest_agent_pdf_download(&directory).ok();
+                        let proposals = library.project_proposal_count().ok();
+                        let pending = if automatic {
+                            library
+                                .pdf_index_queue(false)
+                                .unwrap_or_default()
+                                .into_iter()
+                                .take(6)
+                                .collect::<Vec<_>>()
+                        } else {
+                            Vec::new()
+                        };
+                        let status = if settings {
+                            library
+                                .pdf_index_status(None)
+                                .ok()
+                                .and_then(|value| serde_json::to_value(value).ok())
+                        } else {
+                            None
+                        };
+                        (notes, downloads, proposals, pending, status)
+                    })
+                    .await;
+                if entity
+                    .update(cx, |this, cx| {
+                        let (notes, downloads, proposals, pending, status) = snapshot;
+                        if !this.busy
+                            && this.dialog.is_none()
+                            && (notes.is_some_and(|id| id != this.catalog.latest_agent_note)
+                                || downloads
+                                    .is_some_and(|id| id != this.catalog.latest_agent_pdf_download)
+                                || proposals
+                                    .is_some_and(|count| count != this.research.proposal_count))
+                        {
+                            this.reload(cx);
+                        }
+                        if let Some(status) = status {
+                            this.pdf_index_status = status;
+                            cx.notify();
+                        }
+                        if !pending.is_empty()
+                            && this.preferences.automatic_index
+                            && !this.indexing
+                            && !this.busy
+                            && this.dialog.is_none()
+                        {
+                            this.indexing = true;
+                            let library = this.library.clone();
+                            let task = cx.background_spawn(async move {
+                                execute(
+                                    library,
+                                    ResearchAction::IndexPdfBatch {
+                                        attachments: pending,
+                                    },
+                                )
+                            });
+                            cx.spawn(async move |entity, cx| {
+                                let result = task.await;
+                                let _ = entity.update(cx, |this, cx| {
+                                    this.indexing = false;
+                                    if let Err(error) = result {
+                                        this.status = error.to_string();
+                                    }
+                                    if !this.query.is_empty() {
+                                        this.refresh_pdf_hits(cx);
+                                    }
+                                    cx.notify();
+                                });
+                            })
+                            .detach();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn schedule_sync(&mut self, cx: &mut Context<Self>) {
+        let library = self.library.clone();
+        let status = cx.background_spawn(async move {
+            library
+                .sync_status()
+                .ok()
+                .and_then(|status| serde_json::to_value(status).ok())
+                .unwrap_or_default()
+        });
+        cx.spawn(async move |entity, cx| {
+            let initial = status.await;
+            if entity
+                .update(cx, |this, cx| {
+                    this.settings_sync = initial;
+                    if this.settings_sync["automatic"].as_bool() == Some(true)
+                        && !this.settings_sync["target"].is_null()
+                        && this.settings_sync["issue"].is_null()
+                    {
+                        this.begin_sync(BTreeMap::new(), false, cx);
+                    }
+                    cx.notify();
+                })
+                .is_err()
+            {
+                return;
+            }
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(300))
+                    .await;
+                if entity
+                    .update(cx, |this, cx| {
+                        if this.settings_sync["automatic"].as_bool() == Some(true)
+                            && !this.settings_sync["target"].is_null()
+                            && this.settings_sync["issue"]["type"] != "conflicts"
+                            && this.dialog.is_none()
+                        {
+                            this.begin_sync(BTreeMap::new(), false, cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn begin_sync(
+        &mut self,
+        choices: BTreeMap<String, prometheia_library::SyncSide>,
+        manual: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy || (!manual && self.dialog.is_some()) {
+            return;
+        }
+        self.busy = true;
+        self.status = "Syncing library…".into();
+        cx.notify();
+        let library = self.library.clone();
+        let task = cx.background_spawn(async move {
+            let result = library
+                .sync_reviewed(choices)
+                .map_err(|error| error.to_string());
+            let status = library
+                .sync_status()
+                .ok()
+                .and_then(|status| serde_json::to_value(status).ok())
+                .unwrap_or_default();
+            (result, status)
+        });
+        cx.spawn(async move |entity, cx| {
+            let (result, status) = task.await;
+            let _ = entity.update(cx, |this, cx| {
+                this.busy = false;
+                this.settings_sync = status;
+                match result {
+                    Ok(report) => {
+                        this.status = format!(
+                            "Library synced · {} PDFs downloaded · {} uploaded",
+                            report.downloaded_pdfs, report.uploaded_pdfs
+                        );
+                        if matches!(
+                            this.dialog.as_ref().map(|form| &form.kind),
+                            Some(FormKind::SyncConflicts)
+                        ) {
+                            this.dialog = None;
+                        }
+                        this.reload(cx);
+                    }
+                    Err(error) => {
+                        this.status = error;
+                        if manual && this.settings_sync["issue"]["type"] == "conflicts" {
+                            this.review_sync(cx);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn review_sync(&mut self, cx: &mut Context<Self>) {
+        self.sync_choices.clear();
+        self.dialog = Some(Form {
+            kind: FormKind::SyncConflicts,
+            title: "Review sync conflicts".into(),
+            fields: vec![],
+            message:
+                "Choose which version of each field to keep. Changes are applied only after review."
+                    .into(),
+            choice: None,
+            checked: false,
+        });
+        cx.notify();
+    }
+
+    fn sync_conflict_view(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let t = self.theme();
+        let fields = self.settings_sync["issue"]["fields"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div().flex().gap_2().children(
+                    [
+                        ("Keep all local", prometheia_library::SyncSide::Local),
+                        ("Keep all remote", prometheia_library::SyncSide::Remote),
+                    ]
+                    .into_iter()
+                    .map(|(label, side)| {
+                        quiet_button(label, label, None, t).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.sync_choices = this.settings_sync["issue"]["fields"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter_map(|field| {
+                                        field["id"].as_str().map(|id| (id.to_owned(), side))
+                                    })
+                                    .collect();
+                                cx.notify();
+                            },
+                        ))
+                    }),
+                ),
+            )
+            .children(fields.into_iter().enumerate().map(|(index, field)| {
+                let id = field["id"].as_str().unwrap_or("").to_owned();
+                let caption = format!(
+                    "{} · {}",
+                    field["record"].as_str().unwrap_or("Reference"),
+                    field["field"].as_str().unwrap_or("Field")
+                );
+                let choice = self
+                    .sync_choices
+                    .get(&id)
+                    .map(|side| matches!(side, prometheia_library::SyncSide::Local));
+                let local_id = id.clone();
+                let remote_id = id.clone();
+                let display = |name: &str, value: &Value| {
+                    format!(
+                        "{name}: {}",
+                        if value.is_null() {
+                            "Removed".into()
+                        } else if let Some(text) = value.as_str() {
+                            text.chars().take(500).collect::<String>()
+                        } else {
+                            value.to_string().chars().take(500).collect()
+                        }
+                    )
+                };
+                div()
+                    .border_b_1()
+                    .border_color(rgb(t.line))
+                    .pb_3()
+                    .child(heading(caption, 13., t))
+                    .child(
+                        button(
+                            ("conflict-local", index),
+                            display("Local", &field["local"]),
+                            None,
+                            t,
+                            choice == Some(true),
+                        )
+                        .w_full()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.sync_choices
+                                .insert(local_id.clone(), prometheia_library::SyncSide::Local);
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        button(
+                            ("conflict-remote", index),
+                            display("Remote", &field["remote"]),
+                            None,
+                            t,
+                            choice == Some(false),
+                        )
+                        .w_full()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.sync_choices
+                                .insert(remote_id.clone(), prometheia_library::SyncSide::Remote);
+                            cx.notify();
+                        })),
+                    )
+            }))
+    }
+
+    fn select_backup(&mut self, cx: &mut Context<Self>) {
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose Prometheia backup".into()),
+        });
+        cx.spawn(async move |entity, cx| {
+            let Ok(Ok(Some(paths))) = prompt.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = entity.update(cx, |this, cx| {
+                let library = this.library.clone();
+                let source = path.clone();
+                this.status = "Verifying backup…".into();
+                cx.notify();
+                let task = cx.background_spawn(async move {
+                    let report = prometheia_library::verify_backup(&source)
+                        .map_err(|error| error.to_string())?;
+                    let eligible = library.can_restore_backup().unwrap_or(false);
+                    Ok::<_, String>((report, eligible))
+                });
+                cx.spawn(async move |entity, cx| {
+                    let result = task.await;
+                    let _ = entity.update(cx, |this, cx| {
+                        match result {
+                            Ok((report, eligible)) => {
+                                this.status = "Backup verified.".into();
+                                this.dialog = Some(Form {
+                                    kind: FormKind::BackupReview(path, eligible),
+                                    title: "Verified backup".into(),
+                                    fields: vec![],
+                                    message: format!(
+                                        "{} references · {} verified PDFs · {} missing PDFs",
+                                        report.references, report.pdfs, report.missing_pdfs
+                                    ),
+                                    choice: None,
+                                    checked: false,
+                                });
+                            }
+                            Err(error) => this.status = error,
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            });
+        })
+        .detach();
+    }
+
+    fn restore_backup_new(&mut self, source: PathBuf, cx: &mut Context<Self>) {
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose parent for restored library".into()),
+        });
+        cx.spawn(async move |entity, cx| {
+            let Ok(Ok(Some(paths))) = prompt.await else {
+                return;
+            };
+            let Some(parent) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = entity.update(cx, |this, cx| {
+                if this.busy {
+                    return;
+                }
+                this.busy = true;
+                this.status = "Restoring library as new…".into();
+                cx.notify();
+                let library = this.library.clone();
+                let task = cx.background_spawn(async move {
+                    library
+                        .restore_backup_as_new(&source, &parent)
+                        .map_err(|error| error.to_string())
+                });
+                cx.spawn(async move |entity, cx| {
+                    let result = task.await;
+                    let _ = entity.update(cx, |this, cx| {
+                        this.busy = false;
+                        match result {
+                            Ok(report) => {
+                                this.status = format!(
+                                    "Restored {} references to {}",
+                                    report.references,
+                                    report.directory.display()
+                                );
+                                this.restored_directory = Some(report.directory);
+                                this.dialog = None;
+                            }
+                            Err(error) => this.status = error,
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            });
+        })
+        .detach();
+    }
+
+    fn open_library_directory(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let result = path
+            .canonicalize()
+            .map_err(|error| error.to_string())
+            .and_then(|path| {
+                if !path.join("library.sqlite").is_file() || path.join("backup.json").exists() {
+                    return Err(
+                        "Choose a Prometheia library folder. Restore backup folders first.".into(),
+                    );
+                }
+                if self
+                    .directory
+                    .canonicalize()
+                    .is_ok_and(|active| active == path)
+                {
+                    return Err("This library is already open.".into());
+                }
+                let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+                std::process::Command::new(executable)
+                    .arg("--library")
+                    .arg(path)
+                    .spawn()
+                    .map_err(|error| error.to_string())?;
+                Ok(())
+            });
+        self.status = result
+            .map(|_| "Library opened.".into())
+            .unwrap_or_else(|error| error);
+        cx.notify();
+    }
+
+    fn choose_library_directory(&mut self, cx: &mut Context<Self>) {
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose a Prometheia library".into()),
+        });
+        cx.spawn(async move |entity, cx| {
+            if let Ok(Ok(Some(paths))) = prompt.await {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = entity.update(cx, |this, cx| this.open_library_directory(path, cx));
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn configure_automatic_sync(&mut self, cx: &mut Context<Self>) {
+        let target = serde_json::from_value::<SyncTarget>(self.settings_sync["target"].clone());
+        let Ok(target) = target else {
+            return;
+        };
+        let automatic = !self.settings_sync["automatic"].as_bool().unwrap_or(false);
+        self.launch_task("Saving sync settings…", cx, move |library| {
+            library
+                .configure_sync(Some(target), automatic)
+                .map_err(|error| error.to_string())?;
+            Ok("Sync settings saved.".into())
+        });
+    }
+
     fn refresh_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_sync = self
             .library
@@ -2186,11 +3244,14 @@ impl Workspace {
             .get("Remote folder")
             .cloned()
             .unwrap_or_else(|| "Prometheia".into());
-        let details = if provider == "webdav" {
-            json!({"provider":provider,"directory":directory,"automatic":false,"webdav":{"url":fields.get("URL"),"username":fields.get("Username"),"password":fields.get("Password"),"vendor":"other"}})
-        } else {
-            json!({"provider":provider,"directory":directory,"automatic":false})
-        };
+        let managed = provider == "drive" && prometheia_library::cloud::has_google_client();
+        let mut details = json!({"provider":provider,"directory":if managed{String::new()}else{directory},"automatic":false});
+        if provider == "webdav" {
+            details["webdav"] = json!({"url":fields.get("URL"),"username":fields.get("Username"),"password":fields.get("Password"),"vendor":fields.get("Vendor").map(String::as_str).unwrap_or("other")});
+        }
+        if provider == "drive" && !managed {
+            details["google"] = json!({"clientId":fields.get("Client ID"),"clientSecret":fields.get("Client secret")});
+        }
         let Ok(connection) = serde_json::from_value(details) else {
             self.status = "Invalid cloud configuration.".into();
             cx.notify();
@@ -2237,22 +3298,30 @@ impl Workspace {
                     .unwrap_or("Complete provider setup.")
                     .to_owned();
                 let value = question["default"].as_str().unwrap_or("").to_owned();
-                self.cloud_question = question;
+                self.cloud_question = question.clone();
                 self.dialog = Some(Form {
                     kind: FormKind::CloudQuestion,
                     title: "Connect storage".into(),
                     fields: vec![(
                         "Answer".into(),
-                        cx.new(|cx| TextInput::new(cx, "Answer", &value)),
+                        cx.new(|cx| {
+                            let mut input = TextInput::new(cx, "Answer", &value);
+                            input.masked = question["password"].as_bool().unwrap_or(false);
+                            input
+                        }),
                     )],
                     message,
                     choice: None,
                     checked: false,
                 });
             }
-            Ok(_) => {
+            Ok(step) => {
                 self.dialog = None;
-                self.status = "Storage connected.".into();
+                self.status = if step["step"] == "cancelled" {
+                    "Connection cancelled.".into()
+                } else {
+                    "Storage connected.".into()
+                };
                 self.refresh_settings(cx);
             }
             Err(e) => {
@@ -2266,7 +3335,90 @@ impl Workspace {
     }
 
     fn load_map(&mut self, cx: &mut Context<Self>) {
-        self.load_map_with_enrichment(false, cx);
+        if self.map.kind == "Related" && self.related_seed.is_some() {
+            self.load_related_map(cx);
+        } else {
+            self.load_map_with_enrichment(false, cx);
+        }
+    }
+
+    fn load_related_map(&mut self, cx: &mut Context<Self>) {
+        let Some(seed) = self.related_seed.clone() else {
+            return;
+        };
+        self.map_revision += 1;
+        let revision = self.map_revision;
+        let library = self.library.clone();
+        let connection = self.related_connection.clone();
+        self.status = "Finding related papers…".into();
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            let result = match connection.as_str() {
+                "doi" => library.papers_mentioning_doi(&seed, 25),
+                "references" => library.papers_referenced_by(&seed, 25),
+                _ => library.related_papers(&seed, 25),
+            }
+            .map_err(|error| error.to_string())?;
+            let graph = serde_json::to_value(result).map_err(|error| error.to_string())?;
+            let mut data = MapData {
+                zoom: 1.,
+                kind: "Related".into(),
+                ..Default::default()
+            };
+            let nodes = graph["papers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|paper| {
+                    Some(MapNode {
+                        id: paper["id"].as_str()?.into(),
+                        label: paper["title"].as_str()?.into(),
+                        count: 1,
+                        x: 0.,
+                        y: 0.,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let indices: BTreeMap<_, _> = nodes
+                .iter()
+                .enumerate()
+                .map(|(index, node)| (node.id.clone(), index))
+                .collect();
+            data.selected = indices.get(&seed).copied();
+            data.edges = Arc::new(
+                graph["edges"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|edge| {
+                        Some((
+                            *indices.get(edge["from"].as_str()?)?,
+                            *indices.get(edge["to"].as_str()?)?,
+                        ))
+                    })
+                    .collect(),
+            );
+            data.nodes = Arc::new(nodes);
+            layout_map(&mut data);
+            Ok::<_, String>(data)
+        });
+        cx.spawn(async move |entity, cx| {
+            let result = task.await;
+            let _ = entity.update(cx, |this, cx| {
+                if this.map_revision != revision || this.view != View::Map {
+                    return;
+                }
+                match result {
+                    Ok(data) => {
+                        this.map = data;
+                        this.status.clear();
+                    }
+                    Err(error) => this.status = error,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn load_map_with_enrichment(&mut self, enrich: bool, cx: &mut Context<Self>) {
@@ -2430,7 +3582,7 @@ impl Workspace {
         else {
             return;
         };
-        let ids = if self.map.kind == "Papers" {
+        let ids = if matches!(self.map.kind.as_str(), "Papers" | "Related") {
             vec![node.id]
         } else {
             let kind = match self.map.kind.as_str() {
@@ -2657,15 +3809,24 @@ impl Workspace {
                                     let title = data["name"].as_str()?.to_owned();
                                     let query = data["query"].as_str()?.to_owned();
                                     let pdf = data["pdf"].as_bool().unwrap_or(false);
+                                    let folder = data["collection"].as_str().map(str::to_owned);
+                                    let mode: PdfMatchMode =
+                                        serde_json::from_value(data["matchMode"].clone())
+                                            .unwrap_or_default();
+
                                     Some(
                                         quiet_button(("saved", i), title, Some("search"), t)
                                             .w_full()
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.view = View::Library;
+                                                this.folder = folder.clone();
+                                                this.pdf_match_mode = mode;
                                                 this.search.update(cx, |input, cx| {
                                                     input.set_value(&query, cx)
                                                 });
                                                 this.search_pdf = pdf;
+                                                this.filter();
+                                                this.refresh_pdf_hits(cx);
                                                 cx.notify();
                                             })),
                                     )
@@ -3353,7 +4514,48 @@ impl Workspace {
                         this.open_pdf(Some(id.clone()), Some(page), cx)
                     }))
             }))
+            .when(self.pdf_has_more,|node|node.child(button("more-results",if self.pdf_loading{"Loading…"}else{"More passages"},Some("plus"),t,false).on_click(cx.listener(|this,_,_,cx|this.load_pdf_page(cx)))))
     }
+    fn find_citing_works(&mut self, doi: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.citations = Value::Null;
+        self.make_form(
+            FormKind::CitingWorks,
+            "Citing papers",
+            vec![],
+            "Searching OpenAlex…".into(),
+            window,
+            cx,
+        );
+        let task = cx.background_spawn(async move {
+            crate::openalex::citing_works(&doi)
+                .and_then(|result| serde_json::to_value(result).map_err(|error| error.to_string()))
+        });
+        cx.spawn(async move |entity, cx| {
+            let result = task.await;
+            let _ = entity.update(cx, |this, cx| {
+                if let Some(form) = this
+                    .dialog
+                    .as_mut()
+                    .filter(|form| matches!(form.kind, FormKind::CitingWorks))
+                {
+                    match result {
+                        Ok(value) => {
+                            form.message = if value.is_null() {
+                                "No matching OpenAlex record.".into()
+                            } else {
+                                format!("{} citing works in OpenAlex", value["total"])
+                            };
+                            this.citations = value;
+                        }
+                        Err(error) => form.message = error,
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn inspector(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let t = self.theme();
         let p = self.paper().unwrap();
@@ -3449,6 +4651,12 @@ impl Workspace {
             .and_then(|v| serde_json::to_value(v).ok());
         let doi = p.fields.get("DOI").cloned().unwrap_or_default();
         let doi_for_refresh = doi.clone();
+        let citing_doi = doi.clone();
+        let github = self
+            .repository
+            .as_ref()
+            .filter(|(key, _)| key == &id)
+            .and_then(|(_, url)| url.clone());
         let related_id = id.clone();
         div()
             .id("reference-details")
@@ -3505,22 +4713,11 @@ impl Workspace {
                     .child(
                         quiet_button("related", "Related", Some("graph"), t).on_click(cx.listener(
                             move |this, _, _, cx| {
-                                let graph = this
-                                    .library
-                                    .related_papers(&related_id, 25)
-                                    .ok()
-                                    .and_then(|g| serde_json::to_value(g).ok())
-                                    .unwrap_or_default();
-                                let ids = graph["papers"]
-                                    .as_array()
-                                    .into_iter()
-                                    .flatten()
-                                    .filter_map(|p| p["id"].as_str().map(str::to_owned))
-                                    .collect();
-                                this.group = Some(ids);
-                                this.group_label = Some("Related papers".into());
-                                this.filter();
-                                cx.notify();
+                                this.related_seed = Some(related_id.clone());
+                                this.related_connection = "related".into();
+                                this.view = View::Map;
+                                this.map.kind = "Related".into();
+                                this.load_related_map(cx);
                             },
                         )),
                     )
@@ -3539,7 +4736,17 @@ impl Workspace {
                     ),
             )
             .child(div().my_4().child(rule(t)))
-            .child(heading("Publication", 14., t))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .child(heading("Publication", 14., t))
+                    .children(github.map(|url| {
+                        quiet_button("repository-link", "GitHub", Some("link"), t)
+                            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+                    })),
+            )
             .children(
                 metadata
                     .into_iter()
@@ -3576,6 +4783,12 @@ impl Workspace {
                                     }),
                                 ),
                             ),
+                    )
+                    .child(
+                        quiet_button("find-citing-works", "Find citing papers", Some("graph"), t)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.find_citing_works(citing_doi.clone(), window, cx)
+                            })),
                     )
                     .child(
                         text(
@@ -3956,52 +5169,68 @@ impl Workspace {
                         cx.notify();
                     })),
             );
-        let find = div()
-            .h(px(40.))
-            .px_4()
-            .flex()
-            .items_center()
-            .gap_2()
-            .bg(rgb(t.surface))
-            .border_b_1()
-            .border_color(rgb(t.line))
-            .child(
-                div()
-                    .w(px(300.))
-                    .h(px(34.))
-                    .flex()
-                    .items_center()
-                    .border_1()
-                    .border_color(rgb(t.line))
-                    .rounded(px(8.))
-                    .px_2()
-                    .gap_2()
-                    .child(icon("search", t.muted))
-                    .child(self.reader_find.clone()),
-            )
-            .when(!self.reader_find_query.is_empty(), |node| {
-                node.child(text(
-                    format!("{} matching pages", self.reader_find_hits.len()),
-                    12.,
-                    t.muted,
-                ))
+        let find =
+            div()
+                .h(px(40.))
+                .px_4()
+                .flex()
+                .items_center()
+                .gap_2()
+                .bg(rgb(t.surface))
+                .border_b_1()
+                .border_color(rgb(t.line))
                 .child(
-                    quiet_button("next-find", "Next", Some("arrow"), t).on_click(cx.listener(
-                        |this, _, _, cx| {
+                    div()
+                        .w(px(300.))
+                        .h(px(34.))
+                        .flex()
+                        .items_center()
+                        .border_1()
+                        .border_color(rgb(t.line))
+                        .rounded(px(8.))
+                        .px_2()
+                        .gap_2()
+                        .child(icon("search", t.muted))
+                        .child(self.reader_find.clone()),
+                )
+                .when(!self.reader_find_query.is_empty(), |node| {
+                    node.child(text(
+                        format!("{} matching pages", self.reader_find_hits.len()),
+                        12.,
+                        t.muted,
+                    ))
+                    .child(quiet_button("previous-find", "Previous", None, t).on_click(
+                        cx.listener(|this, _, _, cx| {
                             let current = this.reader_tabs[this.active_tab.unwrap()].page;
-                            if let Some(next) = this
+                            if let Some(previous) = this
                                 .reader_find_hits
                                 .iter()
-                                .find(|p| **p > current)
-                                .or_else(|| this.reader_find_hits.first())
+                                .rev()
+                                .find(|page| **page < current)
+                                .or_else(|| this.reader_find_hits.last())
                                 .copied()
                             {
-                                this.jump_page(next, cx);
+                                this.jump_page(previous, cx);
                             }
-                        },
-                    )),
-                )
-            });
+                        }),
+                    ))
+                    .child(
+                        quiet_button("next-find", "Next", Some("arrow"), t).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                let current = this.reader_tabs[this.active_tab.unwrap()].page;
+                                if let Some(next) = this
+                                    .reader_find_hits
+                                    .iter()
+                                    .find(|p| **p > current)
+                                    .or_else(|| this.reader_find_hits.first())
+                                    .copied()
+                                {
+                                    this.jump_page(next, cx);
+                                }
+                            },
+                        )),
+                    )
+                });
         let scroll = tab.scroll.clone();
         let weak = cx.entity().downgrade();
         scroll.set_scroll_handler(move |event, _, cx| {
@@ -4067,6 +5296,7 @@ impl Workspace {
             f32::from(event.position.y),
         ));
         self.selected_words = None;
+        self.selected_region = None;
         cx.notify();
     }
     fn pdf_selection_end(&mut self, page: usize, event: &MouseUpEvent, cx: &mut Context<Self>) {
@@ -4097,7 +5327,14 @@ impl Workspace {
             )
         };
         let (a, b) = (convert(x, y), convert(end_x, end_y));
-        let rect = [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)];
+        let rect = [
+            a.0.min(b.0).clamp(0., display_width),
+            a.1.min(b.1).clamp(0., display_height),
+            a.0.max(b.0).clamp(0., display_width),
+            a.1.max(b.1).clamp(0., display_height),
+        ];
+        self.selected_region =
+            ((rect[2] - rect[0]) > 2. && (rect[3] - rect[1]) > 2.).then_some((page, rect));
         let words = image
             .words
             .iter()
@@ -4196,6 +5433,27 @@ impl Workspace {
                 .filter(|(p, _)| *p == page)
                 .map(|(_, ids)| ids.as_slice())
                 .unwrap_or_default();
+            let query = self
+                .reader_find_query
+                .split_whitespace()
+                .map(str::to_lowercase)
+                .collect::<Vec<_>>();
+            let matching: BTreeSet<usize> = if query.is_empty() {
+                BTreeSet::new()
+            } else {
+                image
+                    .words
+                    .windows(query.len())
+                    .enumerate()
+                    .filter(|(_, words)| {
+                        words
+                            .iter()
+                            .zip(&query)
+                            .all(|(word, term)| word.text.to_lowercase().contains(term))
+                    })
+                    .flat_map(|(index, _)| index..index + query.len())
+                    .collect()
+            };
             div()
                 .id(("pdf-page", page))
                 .relative()
@@ -4250,6 +5508,36 @@ impl Workspace {
                             )
                         })
                 }))
+                .children(
+                    matching
+                        .into_iter()
+                        .filter_map(|index| image.words.get(index))
+                        .map(|word| {
+                            let [x1, y1, x2, y2] = image.display_rect(word.rect);
+                            div()
+                                .absolute()
+                                .left(px(x1 as f32 * sx))
+                                .top(px(y1 as f32 * sy))
+                                .w(px((x2 - x1).abs() as f32 * sx))
+                                .h(px((y2 - y1).abs() as f32 * sy))
+                                .bg(gpui::rgba(0xffcf005b))
+                        }),
+                )
+                .children(
+                    self.selected_region
+                        .filter(|(selected_page, _)| *selected_page == page && selected.is_empty())
+                        .map(|(_, rect)| {
+                            div()
+                                .absolute()
+                                .left(px(rect[0] as f32 * sx))
+                                .top(px(rect[1] as f32 * sy))
+                                .w(px((rect[2] - rect[0]) as f32 * sx))
+                                .h(px((rect[3] - rect[1]) as f32 * sy))
+                                .border_1()
+                                .border_color(rgb(t.accent))
+                                .bg(gpui::rgba(0x2448df25))
+                        }),
+                )
                 .children(
                     selected
                         .iter()
@@ -4331,6 +5619,41 @@ impl Workspace {
                 .mt_1(),
             )
     }
+    fn image_clip_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((page, rect)) = self.selected_region else {
+            self.status = "Drag to select a region of the page.".into();
+            cx.notify();
+            return;
+        };
+        let Some(tab) = self
+            .active_tab
+            .and_then(|index| self.reader_tabs.get(index))
+        else {
+            return;
+        };
+        let Some(image) = tab.images.get(&page) else {
+            return;
+        };
+        let jpeg = match image.region_jpeg(rect) {
+            Ok(jpeg) => jpeg,
+            Err(error) => {
+                self.status = error;
+                cx.notify();
+                return;
+            }
+        };
+        let [x1, y1, x2, y2] = image.original_rect(rect);
+        let placement = vec![[x1, image.pdf_height - y2, x2, image.pdf_height - y1]];
+        self.make_form(
+            FormKind::ProjectClip(tab.attachment.clone(), page, placement, jpeg),
+            "Clip image to project",
+            vec![("Clip", String::new())],
+            format!("PDF page {page} · selected image"),
+            window,
+            cx,
+        );
+    }
+
     fn project_clip_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((page, passage, rects)) = self.selected_pdf_text() else {
             self.status = "Select some PDF text first.".into();
@@ -4344,7 +5667,7 @@ impl Workspace {
             return;
         };
         self.make_form(
-            FormKind::ProjectClip(tab.attachment.clone(), page, rects),
+            FormKind::ProjectClip(tab.attachment.clone(), page, rects, String::new()),
             "Clip to project",
             vec![("Clip", passage)],
             String::new(),
@@ -4449,6 +5772,44 @@ impl Workspace {
                         quiet_button("create-evidence", "Add evidence", Some("plus"), t).on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.project_evidence_form(window, cx)
+                            }),
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .mt_2()
+                    .flex()
+                    .gap_1()
+                    .child(
+                        quiet_button("clip-image", "Clip region", Some("copy"), t).on_click(
+                            cx.listener(|this, _, window, cx| this.image_clip_form(window, cx)),
+                        ),
+                    )
+                    .child(
+                        quiet_button("ocr-current", "OCR PDF", Some("search"), t).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                if let Some(tab) = this
+                                    .active_tab
+                                    .and_then(|index| this.reader_tabs.get(index))
+                                {
+                                    let attachment = tab.attachment.clone();
+                                    this.launch_task(
+                                        "Recognizing PDF text…",
+                                        cx,
+                                        move |library| {
+                                            execute(
+                                                library,
+                                                ResearchAction::IndexPdf {
+                                                    attachment,
+                                                    ocr: true,
+                                                },
+                                            )
+                                            .map_err(|error| error.to_string())?;
+                                            Ok("OCR indexing complete.".into())
+                                        },
+                                    );
+                                }
                             }),
                         ),
                     ),
@@ -4716,6 +6077,26 @@ impl Workspace {
                         }),
                 ),
             )
+            .when(self.map.kind == "Related", |node| {
+                node.child(
+                    div().flex().gap_2().children(
+                        [
+                            ("related", "Related papers"),
+                            ("doi", "Papers citing this DOI"),
+                            ("references", "Referenced papers"),
+                        ]
+                        .into_iter()
+                        .map(|(key, label)| {
+                            quiet_button(key, label, None, t)
+                                .when(self.related_connection == key, |node| node.bg(rgb(t.tint)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.related_connection = key.into();
+                                    this.load_related_map(cx);
+                                }))
+                        }),
+                    ),
+                )
+            })
             .child(
                 div()
                     .relative()
@@ -4932,6 +6313,276 @@ impl Workspace {
         }).detach();
     }
 
+    fn open_proposal(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(proposal) = self
+            .library
+            .project_proposals()
+            .ok()
+            .and_then(|proposals| proposals.into_iter().find(|proposal| proposal.id == id))
+        else {
+            self.status = "Proposal no longer exists.".into();
+            cx.notify();
+            return;
+        };
+        let draft = proposal.draft;
+        let mut fields = vec![("Name", draft.name.clone())];
+        if let Some(rename) = draft.rename_to.as_ref() {
+            fields.push(("Rename to", rename.clone()));
+        }
+        let theme = self.theme();
+        let evidence_fields = draft
+            .evidence
+            .iter()
+            .map(|row| {
+                [&row.method, &row.sample, &row.finding, &row.limitation]
+                    .into_iter()
+                    .map(|text| {
+                        cx.new(|cx| {
+                            let mut input = TextInput::new(cx, "", text);
+                            input.background = theme.surface;
+                            input.foreground = theme.ink;
+                            input.muted = theme.muted;
+                            input
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
+        self.proposal_selection = Some(ProposalSelection {
+            papers: draft.paper_ids.iter().cloned().collect(),
+            searches: (0..draft.searches.len()).collect(),
+            evidence: (0..draft.evidence.len()).collect(),
+            removals: BTreeSet::new(),
+            rename: false,
+            move_papers: false,
+            fields: evidence_fields,
+            draft,
+        });
+        self.make_form(
+            FormKind::Proposal(id),
+            "Review agent proposal",
+            fields,
+            "Review the selected changes and edit evidence before applying.".into(),
+            window,
+            cx,
+        );
+    }
+
+    fn proposal_review(
+        &self,
+        id: &str,
+        selection: &ProposalSelection,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let t = self.theme();
+        let id = id.to_owned();
+        let draft = &selection.draft;
+        let paper_title = |id: &str| {
+            self.catalog
+                .references
+                .iter()
+                .find(|paper| paper.id == id)
+                .map(|paper| paper.title.clone())
+                .unwrap_or_else(|| id.to_owned())
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .when(draft.rename_to.is_some(), |node| {
+                node.child(
+                    div()
+                        .id("proposal-rename")
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .cursor_pointer()
+                        .child(toggle(selection.rename, t))
+                        .child(text("Apply proposed rename", 13., t.ink))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(selection) = this.proposal_selection.as_mut() {
+                                selection.rename = !selection.rename;
+                            }
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(draft.move_from.is_some(), |node| {
+                node.child(
+                    div()
+                        .id("proposal-move")
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .cursor_pointer()
+                        .child(toggle(selection.move_papers, t))
+                        .child(text(
+                            "Move selected papers from their source folder",
+                            13.,
+                            t.ink,
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(selection) = this.proposal_selection.as_mut() {
+                                selection.move_papers = !selection.move_papers;
+                            }
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(!draft.paper_ids.is_empty(), |node| {
+                node.child(heading("Papers", 14., t))
+            })
+            .children(draft.paper_ids.iter().enumerate().map(|(index, paper)| {
+                let paper = paper.clone();
+                div()
+                    .id(("proposal-paper", index))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .cursor_pointer()
+                    .child(toggle(selection.papers.contains(&paper), t))
+                    .child(text(paper_title(&paper), 13., t.ink))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(selection) = this.proposal_selection.as_mut() {
+                            if !selection.papers.remove(&paper) {
+                                selection.papers.insert(paper.clone());
+                            }
+                        }
+                        cx.notify();
+                    }))
+            }))
+            .when(!draft.remove_paper_ids.is_empty(), |node| {
+                node.child(heading("Remove folder memberships", 14., t))
+            })
+            .children(
+                draft
+                    .remove_paper_ids
+                    .iter()
+                    .enumerate()
+                    .map(|(index, paper)| {
+                        let paper = paper.clone();
+                        div()
+                            .id(("proposal-remove", index))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .cursor_pointer()
+                            .child(toggle(selection.removals.contains(&paper), t))
+                            .child(text(paper_title(&paper), 13., t.ink))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(selection) = this.proposal_selection.as_mut() {
+                                    if !selection.removals.remove(&paper) {
+                                        selection.removals.insert(paper.clone());
+                                    }
+                                }
+                                cx.notify();
+                            }))
+                    }),
+            )
+            .when(!draft.searches.is_empty(), |node| {
+                node.child(heading("Saved searches", 14., t))
+            })
+            .children(draft.searches.iter().enumerate().map(|(index, search)| {
+                div()
+                    .id(("proposal-search", index))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .cursor_pointer()
+                    .child(toggle(selection.searches.contains(&index), t))
+                    .child(text(
+                        format!("{} · {}", search.name, search.query),
+                        13.,
+                        t.ink,
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(selection) = this.proposal_selection.as_mut() {
+                            if !selection.searches.remove(&index) {
+                                selection.searches.insert(index);
+                            }
+                        }
+                        cx.notify();
+                    }))
+            }))
+            .when(!draft.evidence.is_empty(), |node| {
+                node.child(heading("Evidence", 14., t))
+            })
+            .children(draft.evidence.iter().enumerate().map(|(index, row)| {
+                let attachment = row.attachment.clone();
+                let page = row.page as usize;
+                div()
+                    .border_1()
+                    .border_color(rgb(t.line))
+                    .rounded(px(8.))
+                    .p_3()
+                    .child(
+                        div()
+                            .id(("proposal-evidence", index))
+                            .flex()
+                            .gap_2()
+                            .items_center()
+                            .cursor_pointer()
+                            .child(toggle(selection.evidence.contains(&index), t))
+                            .child(text(
+                                format!("Include evidence · PDF p. {page}"),
+                                13.,
+                                t.ink,
+                            ))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(selection) = this.proposal_selection.as_mut() {
+                                    if !selection.evidence.remove(&index) {
+                                        selection.evidence.insert(index);
+                                    }
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(text(row.quote.clone(), 13., t.muted).mt_2())
+                    .child(
+                        quiet_button(
+                            ("proposal-evidence-open", index),
+                            "Open source",
+                            Some("paper"),
+                            t,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_pdf(Some(attachment.clone()), Some(page), cx);
+                        })),
+                    )
+                    .children(
+                        ["Method", "Sample", "Finding", "Limitation"]
+                            .into_iter()
+                            .zip(&selection.fields[index])
+                            .map(|(label, input)| {
+                                div().mt_2().child(text(label, 12., t.muted)).child(
+                                    div()
+                                        .border_1()
+                                        .border_color(rgb(t.line))
+                                        .rounded(px(6.))
+                                        .h(px(36.))
+                                        .px_2()
+                                        .flex()
+                                        .items_center()
+                                        .child(input.clone()),
+                                )
+                            }),
+                    )
+            }))
+            .child(
+                button("dismiss-proposal", "Dismiss proposal", None, t, false).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        let id = id.clone();
+                        this.launch_task("Dismissing proposal…", cx, move |library| {
+                            library
+                                .dismiss_project_proposal(&id)
+                                .map_err(|error| error.to_string())?;
+                            Ok("Proposal dismissed.".into())
+                        });
+                    }),
+                ),
+            )
+    }
+
     fn projects(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = self.theme();
         let project_rows = self
@@ -5027,14 +6678,7 @@ impl Workspace {
                                         let name = p.draft.name.clone();
                                         quiet_button(("proposal", i), name, Some("check"), t)
                                             .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.make_form(
-                                                    FormKind::Proposal(id.clone()),
-                                                    "Review proposal",
-                                                    vec![],
-                                                    String::new(),
-                                                    window,
-                                                    cx,
-                                                )
+                                                this.open_proposal(id.clone(),window,cx)
                                             }))
                                     }))
                             }),
@@ -5164,6 +6808,29 @@ impl Workspace {
             )
     }
 
+    fn set_renderer(&mut self, renderer: Renderer, cx: &mut Context<Self>) {
+        if self.preferences.renderer == renderer {
+            return;
+        }
+        self.preferences.renderer = renderer;
+        self.preferences.save(&self.directory);
+        self.thumbnail = None;
+        self.thumbnail_pending = None;
+        self.recent_thumbnail = None;
+        self.recent_thumbnail_pending = None;
+        for tab in &mut self.reader_tabs {
+            tab.revision += 1;
+            tab.images.clear();
+            tab.errors.clear();
+            tab.pending.clear();
+        }
+        self.selected_words = None;
+        self.selected_region = None;
+        self.request_thumbnail(cx);
+        self.request_recent_thumbnail(cx);
+        cx.notify();
+    }
+
     fn settings(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let t = self.theme();
         div()
@@ -5250,6 +6917,12 @@ impl Workspace {
                     ),
             )
             .child(rule(t))
+            .child(heading("PDF renderer",17.,t))
+            .child(div().flex().gap_2().children([Renderer::Pdfium,Renderer::Hayro].into_iter().map(|renderer|{
+                button(renderer.name(),renderer.name(),None,t,self.preferences.renderer==renderer).on_click(cx.listener(move|this,_,_,cx|this.set_renderer(renderer,cx)))
+            })))
+            .child(text("Hayro is an experimental Rust rasterizer. PDFium supplies text geometry and links and is used as a fallback for unsupported pages.",12.,t.muted))
+            .child(rule(t))
             .child(
                 div()
                     .max_w(px(720.))
@@ -5333,7 +7006,12 @@ impl Workspace {
                                                     ("URL", String::new()),
                                                     ("Username", String::new()),
                                                     ("Password", String::new()),
+                                                    ("Vendor", "other".into()),
                                                 ]);
+                                            } else if provider=="drive"&&!prometheia_library::cloud::has_google_client(){
+                                                fields.extend([("Client ID",String::new()),("Client secret",String::new())]);
+                                            } else if provider=="drive" {
+                                                fields.retain(|(label,_)|*label!="Remote folder");
                                             }
                                             this.make_form(
                                                 FormKind::Cloud,
@@ -5350,10 +7028,7 @@ impl Workspace {
                             .child(
                                 button("sync-now", "Sync now", Some("rotate"), t, true).on_click(
                                     cx.listener(|this, _, _, cx| {
-                                        this.launch_task("Syncing library…", cx, move |l| {
-                                            l.sync_configured(false).map_err(|e| e.to_string())?;
-                                            Ok("Library synced.".into())
-                                        })
+                                        this.begin_sync(BTreeMap::new(),true,cx)
                                     }),
                                 ),
                             )
@@ -5366,7 +7041,22 @@ impl Workspace {
                     ),
             )
             .child(rule(t))
+            .when(!self.settings_sync["target"].is_null(),|node|node.child(div().flex().gap_2().flex_wrap()
+                .child(button("automatic-sync",if self.settings_sync["automatic"].as_bool()==Some(true){"Automatic sync on"}else{"Automatic sync off"},None,t,false).on_click(cx.listener(|this,_,_,cx|this.configure_automatic_sync(cx))))
+                .child(button("disconnect-sync","Disconnect",Some("close"),t,false).on_click(cx.listener(|this,_,window,cx|this.make_form(FormKind::DisconnectSync,"Disconnect storage",vec![],"Local papers and remote sync data will remain available.".into(),window,cx))))
+                .when(self.settings_sync["issue"]["type"]=="conflicts",|node|node.child(button("review-sync","Review conflicts",None,t,true).on_click(cx.listener(|this,_,_,cx|this.review_sync(cx)))))
+                .child(text(self.settings_sync["issue"]["type"].as_str().unwrap_or(""),12.,t.muted))))
+            .child(div().flex().gap_2().flex_wrap()
+                .child(button("verify-backup","Verify or restore backup",Some("folder"),t,false).on_click(cx.listener(|this,_,_,cx|this.select_backup(cx))))
+                .child(button("open-library-folder","Open another library",Some("folder"),t,false).on_click(cx.listener(|this,_,_,cx|this.choose_library_directory(cx))))
+                .when(self.restored_directory.is_some(),|node|node.child(button("open-restored-library","Open restored library",Some("folder"),t,true).on_click(cx.listener(|this,_,_,cx|{if let Some(path)=this.restored_directory.clone(){this.open_library_directory(path,cx);}})))))
+            .child(self.linked_settings(cx))
+            .child(rule(t))
             .child(heading("Library maintenance", 16., t))
+            .child(div().flex().gap_2().flex_wrap()
+                .child(button("automatic-index",if self.preferences.automatic_index {"Automatic indexing on"}else{"Automatic indexing off"},None,t,false).on_click(cx.listener(|this,_,_,cx|{this.preferences.automatic_index=!this.preferences.automatic_index;this.preferences.save(&this.directory);cx.notify();})))
+                .child(button("capture-metrics",if self.preferences.capture_metrics {"Citation counts on capture"}else{"Citation counts on capture off"},None,t,false).on_click(cx.listener(|this,_,_,cx|{this.preferences.capture_metrics=!this.preferences.capture_metrics;this.preferences.save(&this.directory);cx.notify();}))))
+            .when(!self.pdf_index_status.is_null(),|node|node.child(text(format!("{} of {} available PDFs indexed · {} pending · {} without text",self.pdf_index_status["indexed"],self.pdf_index_status["available"],self.pdf_index_status["pending"],self.pdf_index_status["withoutText"]),12.,t.muted)).children(self.pdf_index_status["failures"].as_array().into_iter().flatten().map(|failure|text(format!("{} · {}",failure["filename"].as_str().unwrap_or("PDF"),failure["reason"].as_str().unwrap_or("Indexing failed")),12.,t.danger))))
             .child(
                 div()
                     .flex()
@@ -5426,20 +7116,40 @@ impl Workspace {
             .when(!form.message.is_empty(),|node|node.child(text(form.message.clone(),13.,t.muted).line_height(px(20.))))
             .children(form.fields.iter().map(|(label,input)|div().child(text(label.clone(),12.,t.muted).font_weight(FontWeight::MEDIUM))
                 .child(div().mt_1().h(px(38.)).border_1().border_color(rgb(t.line)).rounded(px(8.)).flex().items_center().px_2().child(input.clone()))))
-            .when(matches!(form.kind,FormKind::Add|FormKind::Edit(_)|FormKind::Capture),|node|node.child(button("lookup-doi","Look up DOI",Some("search"),t,false).on_click(cx.listener(|this,_,_,cx|this.lookup_form_doi(cx)))))
+            .when(matches!(form.kind,FormKind::Add|FormKind::Edit(_)|FormKind::Capture),|node|node.child(button("lookup-doi","Look up DOI",Some("search"),t,false).on_click(cx.listener(|this,_,_,cx|this.lookup_form_doi(cx))))
+                .child(button("search-title","Find publication by title",Some("search"),t,false).on_click(cx.listener(|this,_,_,cx|this.search_form_title(cx))))
+                .children(self.doi_candidates.iter().enumerate().filter_map(|(index,candidate)|{
+                    let doi=candidate["doi"].as_str()?.to_owned();
+                    let label=format!("{} · {} · {}",candidate["title"].as_str().unwrap_or(""),candidate["authors"].as_str().unwrap_or(""),candidate["year"].as_str().unwrap_or(""));
+                    Some(quiet_button(("doi-candidate",index),label,Some("paper"),t).on_click(cx.listener(move|this,_,_,cx|{
+                        if let Some((_,input))=this.dialog.as_ref().and_then(|form|form.fields.iter().find(|(label,_)|label=="DOI")) { input.update(cx,|field,cx| field.set_value(&doi,cx)); }
+                        this.doi_candidates.clear(); this.lookup_form_doi(cx);
+                    })))
+                })))
             .when(matches!(form.kind,FormKind::File(_,_)|FormKind::MoveFolder(_)|FormKind::ProjectFolder(_)),|node|node.child(div().flex().flex_col().gap_1()
                 .children(self.catalog.collections.iter().enumerate().map(|(i,f)|{let id=f.id.clone();let picked=form.choice.as_ref()==Some(&id);
                     quiet_button(("destination",i),f.name.clone(),Some("folder"),t).w_full().when(picked,|node|node.bg(rgb(t.tint))).on_click(cx.listener(move|this,_,_,cx|{if let Some(form)=this.dialog.as_mut(){form.choice=Some(id.clone());}cx.notify();}))
                 }))))
             .when(matches!(form.kind,FormKind::Import(_)),|node|match &form.kind { FormKind::Import(draft)=>node.child(self.migration_preview(draft,cx)), _=>node })
             .when(matches!(form.kind,FormKind::MoveFolder(_)|FormKind::ProjectFolder(_)),|node|node.child(quiet_button("root-folder",if matches!(form.kind,FormKind::ProjectFolder(_)){"No linked folder"}else{"Library root"},Some("folder"),t).when(form.choice.as_deref()==Some(""),|node|node.bg(rgb(t.tint))).on_click(cx.listener(|this,_,_,cx|{if let Some(form)=this.dialog.as_mut(){form.choice=Some(String::new());}cx.notify();}))))
-            .when(matches!(form.kind,FormKind::ProjectClip(_,_,_)|FormKind::ProjectEvidence(_,_,None)),|node|node.child(heading("Project",14.,t)).children(self.research.projects.iter().enumerate().filter_map(|(index,project)|{
+            .when(matches!(form.kind,FormKind::ProjectClip(_,_,_,_)|FormKind::ProjectEvidence(_,_,None)),|node|node.child(heading("Project",14.,t)).children(self.research.projects.iter().enumerate().filter_map(|(index,project)|{
                 let value=serde_json::to_value(project).ok()?;
                 let id=value["id"].as_i64()?.to_string();
                 let name=value["name"].as_str()?.to_owned();
                 Some(quiet_button(("project-picker",index),name,Some("folder"),t).when(form.choice.as_ref()==Some(&id),|node|node.bg(rgb(t.tint))).on_click(cx.listener(move|this,_,_,cx|{if let Some(form)=this.dialog.as_mut(){form.choice=Some(id.clone());}cx.notify();})))
             })))
             .when(matches!(form.kind,FormKind::Capture),|node|node.child(div().id("capture-download").flex().items_center().gap_3().cursor_pointer().child(toggle(form.checked,t)).child(text("Download linked PDF",13.,t.ink)).on_click(cx.listener(|this,_,_,cx|{if let Some(form)=this.dialog.as_mut(){form.checked=!form.checked;}cx.notify();}))))
+            .when(matches!(form.kind,FormKind::SyncConflicts),|node|node.child(self.sync_conflict_view(cx)))
+            .when(matches!(form.kind,FormKind::CloudQuestion),|node|node.children(self.cloud_question["examples"].as_array().into_iter().flatten().enumerate().filter_map(|(index,choice)|{
+                let value=choice["value"].as_str()?.to_owned();
+                let label=format!("{} · {}",value,choice["help"].as_str().unwrap_or(""));
+                Some(quiet_button(("cloud-choice",index),label,None,t).on_click(cx.listener(move|this,_,_,cx|{if let Some(form)=this.dialog.as_ref(){if let Some((_,input))=form.fields.first(){input.update(cx,|input,cx|input.set_value(&value,cx));}}cx.notify();})))
+            })))
+            .when(matches!(form.kind,FormKind::BackupReview(_,true)),|node|if let FormKind::BackupReview(path,_)=&form.kind{
+                let path=path.clone();node.child(button("restore-empty","Restore into current empty library",None,t,false).on_click(cx.listener(move|this,_,_,cx|{
+                    let path=path.clone();this.launch_task("Restoring backup…",cx,move|library|{let report=library.restore_backup(&path).map_err(|error|error.to_string())?;Ok(format!("Restored {} references.",report.references))});
+                })))
+            }else{node})
             .when(matches!(form.kind,FormKind::AgentAccess),|node|node.child(self.agent_form(cx)))
             .when(matches!(form.kind,FormKind::Citation(_)),|node|node
                 .child(div().flex().gap_2().children([("apa","APA"),("harvard1","Harvard"),("vancouver","Vancouver")].into_iter().map(|(style,label)|quiet_button(style,label,None,t).when(self.preferences.citation_style==style,|node|node.bg(rgb(t.tint))).on_click(cx.listener(move|this,_,_,cx|{this.preferences.citation_style=style.into();this.preferences.save(&this.directory);cx.notify();})))))
@@ -5447,6 +7157,9 @@ impl Workspace {
                 .child(div().flex().gap_2().flex_wrap()
                     .child(button("copy-formatted","Copy citation",Some("copy"),t,true).on_click(cx.listener(|this,_,_,cx|this.copy_citation(false,cx))))
                     .child(button("copy-inline","Copy in-text",Some("copy"),t,false).on_click(cx.listener(|this,_,_,cx|{match this.citation_text(true){Ok(text)=>{cx.write_to_clipboard(ClipboardItem::new_string(text));this.status="In-text citation copied.".into();},Err(error)=>this.status=error}cx.notify();})))
+                    .child(button("copy-latex","Copy LaTeX",Some("copy"),t,false).on_click(cx.listener(|this,_,_,cx|this.copy_writing_key(true,cx))))
+                    .child(button("copy-pandoc","Copy Pandoc",Some("copy"),t,false).on_click(cx.listener(|this,_,_,cx|this.copy_writing_key(false,cx))))
+                    .when(self.citation_ids().len()==1,|node|node.child(button("edit-citation-key","Edit citation key",Some("edit"),t,false).on_click(cx.listener(|this,_,window,cx|{if let Some(id)=this.citation_ids().first().cloned(){this.make_form(FormKind::CitationKey(id),"Edit citation key",vec![("Citation key",String::new())],"This key is used by linked BibTeX, LaTeX and Pandoc citations.".into(),window,cx);}}))))
                     .child(button("copy-bibtex","Copy BibTeX",Some("copy"),t,false).on_click(cx.listener(|this,_,_,cx|this.copy_citation(true,cx))))
                     .child(button("export-bibtex","Export BibTeX",Some("import"),t,false).on_click(cx.listener(|this,_,_,cx|this.export_bibtex(cx))))
                     .child(button("export-csl","Export CSL JSON",Some("import"),t,false).on_click(cx.listener(|this,_,_,cx|this.export_bibliography(true,cx))))))
@@ -5461,22 +7174,12 @@ impl Workspace {
             .when(matches!(form.kind,FormKind::DeleteFolder(_)),|node|node.child(text("Papers stay in the overall library. Subfolders move up one level.",13.,t.muted)))
             .when(matches!(form.kind,FormKind::DeletePapers(_)),|node|node.child(text("Delete selected references and their attachments, notes and highlights from the library?",14.,t.ink)))
             .when(matches!(form.kind,FormKind::RemovePapers(_, _)),|node|node.child(text("Remove the papers from this folder? They remain in the library.",14.,t.ink)))
+            .when(matches!(form.kind,FormKind::CitingWorks),|node|node.children(self.citations["results"].as_array().into_iter().flatten().enumerate().filter_map(|(index,work)| {
+                let url=crate::openalex::work_url(work["id"].as_str()?).ok()?;
+                Some(div().border_b_1().border_color(rgb(t.line)).pb_2().child(heading(work["title"].as_str().unwrap_or("Untitled"),14.,t)).child(text(format!("{} · {}",work["year"].as_u64().map(|year|year.to_string()).unwrap_or_default(),work["publication"].as_str().unwrap_or("")),12.,t.muted)).child(quiet_button(("citing-work",index),"Open publication",Some("link"),t).on_click(cx.listener(move|_,_,_,cx|cx.open_url(&url)))))
+            })))
             .when(matches!(form.kind,FormKind::Help),|node|node.children([("Ctrl / Cmd + K","Search library"),("Ctrl / Cmd + click","Select several papers"),("Shift + click","Select a range"),("Enter","Open PDF"),("← / →","Previous / next PDF page"),("Home / End","First / last page"),("Ctrl + / −","Zoom PDF"),("Esc","Close dialog or return to library")].into_iter().map(|(key,label)|div().flex().justify_between().gap_4().child(text(label,13.,t.ink)).child(text(key,12.,t.muted)))))
-            .when(matches!(form.kind,FormKind::Proposal(_)),|node|if let FormKind::Proposal(id)=&form.kind{
-                let proposal=self.library.project_proposals().ok().and_then(|ps|ps.into_iter().find(|p|&p.id==id));
-                if let Some(proposal)=proposal{let draft=proposal.draft;let request_id=id.clone();let apply_id=id.clone();
-                    node.child(heading(draft.name.clone(),17.,t))
-                        .child(text(format!("{} papers · {} saved searches · {} evidence rows",draft.paper_ids.len(),draft.searches.len(),draft.evidence.len()),13.,t.muted))
-                        .children(draft.evidence.iter().map(|e|div().p_3().bg(rgb(t.warm)).rounded(px(8.)).child(text(e.quote.clone(),13.,t.ink)).child(text(e.finding.clone(),12.,t.muted).mt_2())))
-                        .child(button("dismiss-proposal","Dismiss proposal",None,t,false).on_click(cx.listener(move|this,_,_,cx|{let id=request_id.clone();this.launch_task("Dismissing proposal…",cx,move|l|{l.dismiss_project_proposal(&id).map_err(|e|e.to_string())?;Ok("Proposal dismissed.".into())});})))
-                        .child(button("apply-proposal","Approve papers and evidence",Some("check"),t,true).on_click(cx.listener(move|this,_,_,cx|{let id=apply_id.clone();this.launch_task("Applying reviewed proposal…",cx,move|l|{
-                            let proposal=l.project_proposals().map_err(|e|e.to_string())?.into_iter().find(|p|p.id==id).ok_or("Proposal no longer exists.")?;
-                            let draft=proposal.draft;
-                            let review=prometheia_library::ProposalReview{name:draft.name,paper_ids:draft.paper_ids,searches:(0..draft.searches.len()).collect(),evidence:draft.evidence.into_iter().enumerate().map(|(index,e)|prometheia_library::ReviewedEvidence{index,method:e.method,sample:e.sample,finding:e.finding,limitation:e.limitation}).collect(),rename_to:None,move_papers:false,remove_paper_ids:vec![]};
-                            l.apply_project_proposal(&id,review).map_err(|e|e.to_string())?;Ok("Proposal applied.".into())
-                        });})))
-                }else{node.child(text("Proposal unavailable.",13.,t.muted))}
-            }else{node});
+            .when(matches!(form.kind,FormKind::Proposal(_)),|node|match (&form.kind,&self.proposal_selection){(FormKind::Proposal(id),Some(selection))=>node.child(self.proposal_review(id,selection,cx)),_=>node.child(text("Proposal unavailable.",13.,t.muted))});
         let action = match &form.kind {
             FormKind::Import(_) => "Import library",
             FormKind::Bibliography(_, _) => "Import references",
@@ -5492,6 +7195,9 @@ impl Workspace {
             FormKind::MergePair(_, _) => "Merge",
             FormKind::AgentAccess => "Save access",
             FormKind::Cloud => "Connect",
+            FormKind::SyncConflicts => "Apply selected versions",
+            FormKind::DisconnectSync => "Disconnect",
+            FormKind::BackupReview(_, _) => "Restore as new library",
             FormKind::CloudQuestion => "Continue",
             FormKind::DeletePapers(_)
             | FormKind::DeleteFolder(_)
@@ -5502,7 +7208,8 @@ impl Workspace {
             FormKind::RemovePapers(_, _) => "Remove",
             FormKind::File(_, _) => "File papers",
             FormKind::MoveFolder(_) => "Move folder",
-            FormKind::Citation(_) | FormKind::Help | FormKind::Proposal(_) => "Done",
+            FormKind::Proposal(_) => "Apply selected changes",
+            FormKind::Citation(_) | FormKind::CitingWorks | FormKind::Help => "Done",
             _ => "Save",
         };
         Some(
@@ -5605,6 +7312,7 @@ impl Workspace {
                 ("Add note", "edit"),
                 ("Attach PDF", "paper"),
                 ("Export BibTeX", "import"),
+                ("Link BibTeX", "link"),
                 ("Check citations", "cite"),
                 ("Select all results", "check"),
                 ("Clear selection", "close"),
@@ -5620,6 +7328,7 @@ impl Workspace {
             _ => vec![
                 ("Add PDFs", "plus"),
                 ("Export BibTeX", "import"),
+                ("Link BibTeX", "link"),
                 ("Select all results", "check"),
                 ("Save search", "search"),
                 ("Find duplicates", "paper"),
@@ -5695,6 +7404,7 @@ impl Workspace {
             "Attach PDF" => self.choose_files("attach", window, cx),
             "Add PDFs" => self.choose_files("pdfs", window, cx),
             "Export BibTeX" => self.export_bibtex(cx),
+            "Link BibTeX" => self.link_bibtex(cx),
             "Check citations" => {
                 let ids = self.selected_ids();
                 let dois = self
@@ -5927,6 +7637,12 @@ impl Render for Workspace {
                         .items_center()
                         .justify_between()
                         .child(text(self.status.clone(), 12., t.muted))
+                        .when(self.undo.is_some(), |node| {
+                            node.child(
+                                quiet_button("undo-action", "Undo", Some("back"), t)
+                                    .on_click(cx.listener(|this, _, _, cx| this.undo_last(cx))),
+                            )
+                        })
                         .child(
                             quiet_button("dismiss-status", "", Some("close"), t).on_click(
                                 cx.listener(|this, _, _, cx| {
@@ -5952,7 +7668,7 @@ fn year(p: &Reference) -> i32 {
         })
         .unwrap_or(0)
 }
-fn merge_catalog(mut catalog: Snapshot, aliases: &BTreeMap<String, String>) -> Snapshot {
+pub(crate) fn merge_catalog(mut catalog: Snapshot, aliases: &BTreeMap<String, String>) -> Snapshot {
     if aliases.is_empty() {
         return catalog;
     }

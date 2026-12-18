@@ -16,7 +16,7 @@ Use a separate library directory for testing. If copying a live library, create 
 
 The preview also supports `prometheia-gpui mcp --library /path/to/preview-library`, using the same Rust MCP service. Agent access is controlled by the preview library's settings.
 
-The pinned PDFium renderer uses the Chromium engine through Rust bindings and feeds its BGRA bitmap directly into GPUI. The runtime installer verifies the Linux x64 archive and installs the license notices. A development override is available through `PROMETHEIA_PDFIUM_LIBRARY`.
+The pinned PDFium renderer uses the Chromium engine through Rust bindings and feeds its BGRA bitmap directly into GPUI. The runtime installer verifies the Linux x64 archive and installs the license notices. A development override is available through `PROMETHEIA_PDFIUM_LIBRARY`. Settings also offers the experimental Hayro 0.10 renderer, selectable at launch with `PROMETHEIA_PDF_RENDERER=hayro`. Hayro draws the page in Rust, and PDFium supplies the geometry, text, outline and links. If Hayro returns an error or incompatible page geometry, the reader uses PDFium. PDFium remains the default.
 
 ## Preview scope
 
@@ -25,9 +25,9 @@ The pinned PDFium renderer uses the Chromium engine through Rust bindings and fe
 - Research map with local citation links and optional OpenAlex enrichment, inbox, linked project folders, evidence rows, text clips and project export, statistics, and light, dark and sepia themes.
 - Zotero import preview and missing-PDF repair with linked-folder relocation and individual file selection. BibTeX and RIS import, PDF drag and drop, arXiv download, citation metadata lookup and backup and sync settings.
 - APA, Harvard and Vancouver citations, BibTeX and CSL JSON export, in-text citations and duplicate review using the same formatting and safe automatic duplicate rules as Tauri.
-- PDF passage search modes and page-level links with a copy-with-citation action. Browser capture and source-link intent handling can be exercised explicitly with the preview binary.
+- PDF passage search modes and page-level links with a copy-with-citation action. Browser capture and source-link intent handling can be exercised explicitly with the preview binary. On Linux, subsequent invocations targeting the same library activate the existing window and deliver the intent.
 
-The native preview is still being evaluated against the shipped UI. Its current parity status is recorded in [PARITY.md](PARITY.md). The OS-level connector registration intentionally remains with the installed Tauri release while the preview is isolated. Only Linux has been exercised so far.
+The native preview is still being evaluated against the shipped UI. Its current parity status is recorded in [PARITY.md](PARITY.md). The OS-level connector registration intentionally remains with the installed Tauri release while the preview is isolated. Only Linux has been exercised so far. Linked BibTeX, selective project proposal review, provider setup, sync conflict resolution and backup restoration are implemented in the native workspace.
 
 An explicit browser-capture test can be launched with:
 

@@ -4,7 +4,7 @@ import { Cite } from '@citation-js/core';
 import '@citation-js/plugin-csl';
 import '@citation-js/plugin-bibtex';
 import { cslRecord, cslJsonBibliography, citationStyles } from '../../csl.js';
-import { citationKey, linkedCitationKeys } from '../../citation-keys.js';
+import { citationKey, linkedCitationKeys, updateCitationKey } from '../../citation-keys.js';
 import { bibtex } from '../../bibtex-export.js';
 import { duplicatePairs, duplicateResolution } from '../../research-ui.js';
 
@@ -22,7 +22,7 @@ globalThis.prometheiaNative = (operation, serialized) => {
     case 'bibliography': {
       const keys = linkedCitationKeys(data.items, data.keys || {});
       result = data.items.filter(item => item.kind !== 'note' && item.kind !== 'attachment')
-        .map(item => bibtex(item, keys[item.id]).text).join('\n');
+        .map(item => bibtex(item, keys[item.id])).sort((a,b)=>a.filename.localeCompare(b.filename)).map(entry=>entry.text).join('\n');
       break;
     }
     case 'csl':
@@ -37,6 +37,8 @@ globalThis.prometheiaNative = (operation, serialized) => {
       };
       break;
     }
+    case 'keys': result = linkedCitationKeys(data.items, data.keys || {}); break;
+    case 'set-key': result = updateCitationKey(data.keys, data.id, data.key); break;
     case 'key': result = citationKey(data.item); break;
     default: throw new Error('Unsupported native operation');
   }

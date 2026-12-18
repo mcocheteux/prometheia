@@ -42,6 +42,17 @@ pub fn render(
     rotation: u16,
     text: bool,
 ) -> Result<PageImage, String> {
+    render_with_raster(document, page, edge, rotation, text, None)
+}
+
+pub fn render_with_raster(
+    document: &PdfDocument<'_>,
+    page: usize,
+    edge: u32,
+    rotation: u16,
+    text: bool,
+    raster: Option<image::RgbaImage>,
+) -> Result<PageImage, String> {
     let index = i32::try_from(page.checked_sub(1).ok_or("Pages start at one.")?)
         .map_err(|_| "Page number too large.")?;
     let page = document
@@ -56,20 +67,31 @@ pub fn render(
     let scale = f64::from(edge) / pdf_width.max(pdf_height);
     let width = (pdf_width * scale).round().max(1.) as i32;
     let height = (pdf_height * scale).round().max(1.) as i32;
-    let bitmap = page
-        .render_with_config(
-            &PdfRenderConfig::new()
-                .set_target_size(width, height)
-                .set_format(PdfBitmapFormat::BGRA)
-                .set_reverse_byte_order(false)
-                .set_clear_color(PdfColor::WHITE),
-        )
-        .map_err(|error| error.to_string())?;
-    let width = bitmap.width() as u32;
-    let height = bitmap.height() as u32;
-    let pixels = bitmap.as_raw_bytes();
-    let buffer = image::RgbaImage::from_raw(width, height, pixels)
-        .ok_or("PDFium returned an invalid bitmap.")?;
+    let buffer = if let Some(buffer) = raster {
+        // PDFium describes the geometry of the displayed page. If the
+        // experimental renderer disagrees materially with its crop/orientation,
+        // render using PDFium so link and annotation coordinates remain valid.
+        let ratio = buffer.width() as f64 / buffer.height().max(1) as f64;
+        if (ratio / (pdf_width / pdf_height) - 1.).abs() > 0.02 {
+            return Err("Hayro and PDFium disagree on the page geometry.".into());
+        }
+        buffer
+    } else {
+        let bitmap = page
+            .render_with_config(
+                &PdfRenderConfig::new()
+                    .set_target_size(width, height)
+                    .set_format(PdfBitmapFormat::BGRA)
+                    .set_reverse_byte_order(false)
+                    .set_clear_color(PdfColor::WHITE),
+            )
+            .map_err(|error| error.to_string())?;
+        let width = bitmap.width() as u32;
+        let height = bitmap.height() as u32;
+        let pixels = bitmap.as_raw_bytes();
+        image::RgbaImage::from_raw(width, height, pixels)
+            .ok_or("PDFium returned an invalid bitmap.")?
+    };
     let words = if text {
         words(&page, pdf_height)
     } else {
@@ -258,6 +280,16 @@ mod tests {
                 .as_bytes(0)
                 .unwrap()
                 .chunks_exact(4)
+                .any(|pixel| pixel[2] > 240 && pixel[1] < 20 && pixel[0] > 150)
+        );
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), bytes.as_bytes()).unwrap();
+        let raster = crate::hayro_backend::raster(file.path(), 1, 1400).unwrap();
+        assert!((raster.width() as f32 - page.width).abs() <= 1.);
+        assert!((raster.height() as f32 - page.height).abs() <= 1.);
+        assert!(
+            raster
+                .pixels()
                 .any(|pixel| pixel[2] > 240 && pixel[1] < 20 && pixel[0] > 150)
         );
         let rotated = render(&doc, 1, 1400, 90, true).unwrap();

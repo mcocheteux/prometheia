@@ -9,6 +9,7 @@ use std::{
 
 #[derive(Clone)]
 pub struct PageImage {
+    pub renderer: Renderer,
     pub image: Arc<RenderImage>,
     pub width: f32,
     pub height: f32,
@@ -19,6 +20,30 @@ pub struct PageImage {
     pub label: Option<String>,
     pub rotation: u16,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Renderer {
+    #[default]
+    Pdfium,
+    Hayro,
+    Poppler,
+}
+impl Renderer {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pdfium => "PDFium",
+            Self::Hayro => "Hayro",
+            Self::Poppler => "Poppler",
+        }
+    }
+    pub fn selectable(value: &str) -> Self {
+        if value.eq_ignore_ascii_case("hayro") {
+            Self::Hayro
+        } else {
+            Self::Pdfium
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum LinkTarget {
     Page(usize),
@@ -43,6 +68,62 @@ impl PageImage {
         } else {
             (self.pdf_width, self.pdf_height)
         }
+    }
+    pub fn original_rect(&self, rect: [f64; 4]) -> [f64; 4] {
+        let [x1, y1, x2, y2] = rect;
+        match self.rotation % 360 {
+            90 => [y1, self.pdf_height - x2, y2, self.pdf_height - x1],
+            180 => [
+                self.pdf_width - x2,
+                self.pdf_height - y2,
+                self.pdf_width - x1,
+                self.pdf_height - y1,
+            ],
+            270 => [self.pdf_width - y2, x1, self.pdf_width - y1, x2],
+            _ => rect,
+        }
+    }
+
+    pub fn region_jpeg(&self, rect: [f64; 4]) -> Result<String, String> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let (width, height) = self.display_dimensions();
+        let pixels = self.image.as_bytes(0).ok_or("Page pixels unavailable.")?;
+        let pixel_width = self.width as u32;
+        let pixel_height = self.height as u32;
+        let x1 = (rect[0] / width * self.width as f64)
+            .floor()
+            .clamp(0., self.width as f64) as u32;
+        let y1 = (rect[1] / height * self.height as f64)
+            .floor()
+            .clamp(0., self.height as f64) as u32;
+        let x2 = (rect[2] / width * self.width as f64)
+            .ceil()
+            .clamp(0., self.width as f64) as u32;
+        let y2 = (rect[3] / height * self.height as f64)
+            .ceil()
+            .clamp(0., self.height as f64) as u32;
+        let (w, h) = (x2.saturating_sub(x1), y2.saturating_sub(y1));
+        if w < 2 || h < 2 || pixels.len() != pixel_width as usize * pixel_height as usize * 4 {
+            return Err("Select a larger region.".into());
+        }
+        let mut rgb = Vec::with_capacity(w as usize * h as usize * 3);
+        for y in y1..y2 {
+            for x in x1..x2 {
+                let offset = ((y * pixel_width + x) * 4) as usize;
+                rgb.extend_from_slice(&[pixels[offset + 2], pixels[offset + 1], pixels[offset]]);
+            }
+        }
+        let mut image = image::DynamicImage::ImageRgb8(
+            image::RgbImage::from_raw(w, h, rgb).ok_or("Invalid region.")?,
+        );
+        if w.max(h) > 1400 {
+            image = image.resize(1400, 1400, image::imageops::FilterType::Lanczos3);
+        }
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 86)
+            .encode_image(&image)
+            .map_err(|error| error.to_string())?;
+        Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg)))
     }
     pub fn display_rect(&self, rect: [f64; 4]) -> [f64; 4] {
         let [x1, y1, x2, y2] = rect;
@@ -78,6 +159,7 @@ pub fn render_buffer(
     let width = buffer.width() as f32;
     let height = buffer.height() as f32;
     PageImage {
+        renderer: Renderer::Pdfium,
         image: Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])),
         width,
         height,
@@ -132,6 +214,7 @@ impl ReaderInfo {
         title: &str,
         filename: &str,
         page: usize,
+        renderer: Renderer,
     ) -> Result<Self, String> {
         let (_, path) = library.pdf_source(attachment).map_err(|e| e.to_string())?;
         if let Some(Ok(document)) = crate::pdfium_backend::open(&path) {
@@ -140,7 +223,7 @@ impl ReaderInfo {
                 return Err("PDF has no pages.".into());
             }
             let page = page.clamp(1, count);
-            let first_image = crate::pdfium_backend::render(&document, page, 1400, 0, true).ok();
+            let first_image = render_document(&document, &path, page, 1400, 0, true, renderer).ok();
             let outline = crate::pdfium_backend::outline(&document);
             return Ok(Self {
                 attachment: attachment.into(),
@@ -201,21 +284,68 @@ impl ReaderInfo {
         }
     }
 }
-pub fn render_page(path: &Path, page: usize, rotation: u16) -> Result<PageImage, String> {
+pub fn render_page(
+    path: &Path,
+    page: usize,
+    rotation: u16,
+    renderer: Renderer,
+) -> Result<PageImage, String> {
     if let Some(Ok(document)) = crate::pdfium_backend::open(path) {
-        if let Ok(image) = crate::pdfium_backend::render(&document, page, 1400, rotation, true) {
+        if let Ok(image) = render_document(&document, path, page, 1400, rotation, true, renderer) {
             return Ok(image);
         }
     }
     render(path, page, "1400", true, rotation)
 }
-pub fn render_thumbnail(path: &Path, page: usize) -> Result<PageImage, String> {
+pub fn render_thumbnail(path: &Path, page: usize, renderer: Renderer) -> Result<PageImage, String> {
     if let Some(Ok(document)) = crate::pdfium_backend::open(path) {
-        if let Ok(image) = crate::pdfium_backend::render(&document, page, 300, 0, false) {
+        if let Ok(image) = render_document(&document, path, page, 300, 0, false, renderer) {
             return Ok(image);
         }
     }
     render(path, page, "300", false, 0)
+}
+fn render_document(
+    document: &pdfium_render::prelude::PdfDocument<'_>,
+    path: &Path,
+    page: usize,
+    edge: u32,
+    rotation: u16,
+    text: bool,
+    renderer: Renderer,
+) -> Result<PageImage, String> {
+    if renderer == Renderer::Hayro {
+        match crate::hayro_backend::raster(path, page, edge).and_then(|raster| {
+            crate::pdfium_backend::render_with_raster(
+                document,
+                page,
+                edge,
+                rotation,
+                text,
+                Some(raster),
+            )
+        }) {
+            Ok(mut image) => {
+                image.renderer = Renderer::Hayro;
+                trace_renderer(&image, page, text);
+                return Ok(image);
+            }
+            Err(error) => log::warn!("Hayro page {page}: {error}; falling back to PDFium"),
+        }
+    }
+    let image = crate::pdfium_backend::render(document, page, edge, rotation, text)?;
+    trace_renderer(&image, page, text);
+    Ok(image)
+}
+fn trace_renderer(image: &PageImage, page: usize, full: bool) {
+    if std::env::var_os("PROMETHEIA_RASTER_TRACE").is_some() {
+        eprintln!(
+            "raster backend={} page={} full={}",
+            image.renderer.name(),
+            page,
+            full
+        );
+    }
 }
 fn render(
     path: &Path,
@@ -270,7 +400,7 @@ fn render(
     } else {
         (612., 792., vec![])
     };
-    Ok(render_buffer(
+    let mut image = render_buffer(
         buffer,
         pdf_width,
         pdf_height,
@@ -278,7 +408,10 @@ fn render(
         Vec::new(),
         None,
         rotation,
-    ))
+    );
+    image.renderer = Renderer::Poppler;
+    trace_renderer(&image, page, text);
+    Ok(image)
 }
 fn parse_words(document: &str) -> (f64, f64, Vec<Word>) {
     static PAGE: LazyLock<regex::Regex> = LazyLock::new(|| {

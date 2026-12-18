@@ -74,3 +74,26 @@ cargo run --release --locked --manifest-path native-ui/benchmark/raster-engine/C
 ```
 
 [Renderer raw samples](raster-engine/results-2026-12-18.json)
+
+## Integrated Hayro comparison · December 18, 2026
+
+Five paired trials per fixture use the same release executable, one renderer setting per trial, and isolated copies of the 10,000-reference library. The atlas PDF is 72 pages (54 MiB). Each first-page measurement confirms the requested engine actually produced the full-size image. The benchmark includes document opening, GPUI image upload, text geometry and page scheduling.
+
+| Metric (median) | PDFium | Hayro |
+|---|---:|---:|
+| Short PDF, first page | 152.2 ms | 153.3 ms |
+| Short PDF, reader PSS | 195.2 MiB | 194.0 MiB |
+| Atlas, first page | 192.6 ms | 197.1 ms |
+| Atlas, reader PSS | 244.3 MiB | 297.6 MiB |
+
+Standalone rasterization favored Hayro, but the end-to-end reader had comparable first-page latency. The large document used about 53 MiB more memory with Hayro, consistent with its bounded cache of PDF bytes. PDFium remains the default. Hayro is selectable experimentally and falls back to PDFium when rasterization fails or page geometry differs. The timings are from this integrated renderer build before the final parity-only UI changes.
+
+[Raw paired samples, methodology and binary fingerprints](linux-hayro-2026-12-18.json)
+
+Reproduce the comparison on the benchmark desktop with the same executable for both engines:
+
+```sh
+python3 native-ui/benchmark/compare.py /path/to/prometheia-gpui /path/to/prometheia /path/to/fixture /path/to/results --renderers --trials 5 --searches 4
+```
+
+A final pair of smoke trials exercised the completed build on the atlas, including keyboard navigation to page two. The visible page-two transition took 96.2 ms with PDFium and 108.5 ms with Hayro, after prefetch and the reader memory sampling period. Both requested renderers produced the first and subsequent full pages. These two observations are smoke checks, rather than a statistical comparison.
