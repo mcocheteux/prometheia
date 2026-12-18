@@ -36,3 +36,41 @@ Intel Core i7-14650HX, Linux x86-64, 15 GiB RAM. Both release builds ran in the 
 GPUI has an advantage in memory and observed search latency for this fixture. Startup is comparable. The first-page result shows that the current native PDF pipeline needs further optimization. These measurements cover the specific implemented workflows and include frontend scheduling and debounce.
 
 [Raw samples and build fingerprints](linux-2026-12-18.json).
+
+
+## Native PDFium update · December 18, 2026
+
+Same fixture, five alternating trials per application and 20 search samples each. The native executable loads the pinned PDFium shared library and transfers BGRA pixel buffers to GPUI. The previous native build used Poppler subprocesses and PNG encoding. Other CPU activity increased the first paired trials, and every completed trial is included.
+
+| Metric (median) | Tauri | GPUI / PDFium | GPUI comparison |
+|---|---:|---:|---:|
+| Library startup | 690.3 ms | 720.2 ms | 4% longer |
+| Library search | 230.9 ms | 55.0 ms | 4.2× faster |
+| PDF first page | 281.7 ms | 145.6 ms | 1.9× faster |
+| Library PSS | 265.4 MiB | 163.4 MiB | 38% lower |
+| Reader PSS | 302.9 MiB | 188.8 MiB | 38% lower |
+
+
+The earlier native Poppler run measured 261.2 ms for the same first-page workflow. The new PDFium run measured 145.6 ms. These are separate benchmark sessions; use the raw samples to assess the variability.
+
+[Raw samples and build fingerprints](linux-pdfium-2026-12-18.json)
+
+## Renderer-only comparison
+
+The probe opens PDFs from the same shared in-memory buffer and renders the first page at 780 pixels wide without PNG encoding. The short fixture has one page, and the atlas is the synthetic 72-page image-heavy reader fixture. Each engine runs ten times with alternating order.
+
+| Fixture | PDFium Chromium 7881 | Hayro 0.10.0 |
+|---|---:|---:|
+| short.pdf | 1.85 ms | 0.56 ms |
+| atlas.pdf | 16.35 ms | 9.07 ms |
+
+
+Hayro is faster on these rasterization fixtures. The initial PDFium invocation also includes cold font initialization. PDFium was selected for this preview because it supplies the text geometry, page labels, outline and link APIs required by the reader in addition to page rendering. The complete reader benchmark includes those features.
+
+Reproduce the renderer comparison:
+
+```sh
+cargo run --release --locked --manifest-path native-ui/benchmark/raster-engine/Cargo.toml --   /path/to/libpdfium.so /path/to/short.pdf /path/to/atlas.pdf
+```
+
+[Renderer raw samples](raster-engine/results-2026-12-18.json)

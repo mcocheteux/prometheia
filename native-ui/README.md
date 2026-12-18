@@ -4,10 +4,11 @@ A separate native Rust desktop UI built with GPUI, using Prometheia's existing S
 
 ## Build and run on Linux
 
-Install the native GPUI X11 development dependencies (including libxkbcommon-dev and libxkbcommon-x11-dev) and Poppler utilities (pdfinfo, pdftocairo and pdftotext). Use the Rust toolchain required by the GPUI dependencies.
+Install the native GPUI X11 development dependencies (including libxkbcommon-dev and libxkbcommon-x11-dev). Poppler utilities (pdfinfo, pdftocairo and pdftotext) provide a fallback for documents that cannot be opened by PDFium. Use the Rust toolchain required by the GPUI dependencies.
 
 ```sh
 cargo build --release --locked --manifest-path native-ui/Cargo.toml
+native-ui/tooling/prepare-pdfium.sh native-ui/target/release
 native-ui/target/release/prometheia-gpui --library /path/to/preview-library
 ```
 
@@ -15,14 +16,32 @@ Use a separate library directory for testing. If copying a live library, create 
 
 The preview also supports `prometheia-gpui mcp --library /path/to/preview-library`, using the same Rust MCP service. Agent access is controlled by the preview library's settings.
 
+The pinned PDFium renderer uses the Chromium engine through Rust bindings and feeds its BGRA bitmap directly into GPUI. The runtime installer verifies the Linux x64 archive and installs the license notices. A development override is available through `PROMETHEIA_PDFIUM_LIBRARY`.
+
 ## Preview scope
 
 - Virtualized library, metadata and PDF text search, folder hierarchy, selection, context menus and reference editing.
-- PDF previews, continuous reader with tabs, zoom, page controls, text selection and annotations.
-- Research map with local citation links and optional OpenAlex enrichment, inbox, projects, statistics, and light, dark and sepia themes.
-- Zotero, BibTeX and RIS import previews, local PDF import and missing-file location, arXiv download, basic citation and bibliography export, backup and sync settings.
+- PDF previews, continuous reader with tabs, zoom, jump-to-page, rotation, page labels, document contents and clickable internal or web PDF links. Text selection, highlights, notes and annotation editing.
+- Research map with local citation links and optional OpenAlex enrichment, inbox, linked project folders, evidence rows, text clips and project export, statistics, and light, dark and sepia themes.
+- Zotero import preview and missing-PDF repair with linked-folder relocation and individual file selection. BibTeX and RIS import, PDF drag and drop, arXiv download, citation metadata lookup and backup and sync settings.
+- APA, Harvard and Vancouver citations, BibTeX and CSL JSON export, in-text citations and duplicate review using the same formatting and safe automatic duplicate rules as Tauri.
+- PDF passage search modes and page-level links with a copy-with-citation action. Browser capture and source-link intent handling can be exercised explicitly with the preview binary.
 
-The native preview is still being evaluated against the shipped UI. Full Zotero repair workflows, complete citation-style support, advanced bibliography import options, browser connector/deep links, platform packaging, and parts of the project and sync workflows require further parity work. Only Linux has been exercised so far. The shipped application is the reference for production workflows.
+The native preview is still being evaluated against the shipped UI. Its current parity status is recorded in [PARITY.md](PARITY.md). The OS-level connector registration intentionally remains with the installed Tauri release while the preview is isolated. Only Linux has been exercised so far.
+
+An explicit browser-capture test can be launched with:
+
+```sh
+native-ui/target/release/prometheia-gpui --library /path/to/preview-library   'prometheia://capture?title=Example%20paper&author=Jane%20Doe'
+```
+
+The native citation and duplicate-rule bundle is generated from the same existing web modules. Rebuild it after changing the shared logic:
+
+```sh
+npm ci
+node_modules/.bin/esbuild native-ui/js/logic.js --bundle --minify --platform=browser --format=iife --outfile=native-ui/assets/logic.js
+```
+
 
 The native text input is adapted from the GPUI Apache-2.0 example. Its license and bundled font licenses are available in assets.
 

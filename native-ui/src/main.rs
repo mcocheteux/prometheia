@@ -1,6 +1,8 @@
 mod bibliography;
 mod icons;
 mod input;
+mod logic;
+mod pdfium_backend;
 mod reader;
 mod theme;
 mod workspace;
@@ -42,6 +44,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         PathBuf::from(first)
     };
+    let intent = args
+        .next()
+        .and_then(|argument| argument.to_str().and_then(research::startup_intent));
     let library = Library::open(&directory)?;
     let catalog = library.snapshot()?;
     let research = library.research()?;
@@ -68,7 +73,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             |window, cx| {
                 window.set_app_id("com.mattiko.prometheia.gpui-preview");
-                cx.new(|cx| Workspace::new(library, directory, catalog, research, window, cx))
+                cx.new(|cx| {
+                    let mut workspace =
+                        Workspace::new(library, directory, catalog, research, window, cx);
+                    if let Some(intent) = intent {
+                        workspace.apply_intent(intent, window, cx);
+                    }
+                    workspace
+                })
             },
         )
         .detach_and_log_err(cx);

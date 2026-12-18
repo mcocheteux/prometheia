@@ -1,7 +1,7 @@
 use crate::{
     icons::icon,
     input::TextInput,
-    reader::{PageImage, ReaderInfo, ReaderTab, render_page, render_thumbnail},
+    reader::{LinkTarget, PageImage, ReaderInfo, ReaderTab, render_page, render_thumbnail},
     research::{ResearchAction, execute},
     theme::{Appearance, Theme, button, heading, quiet_button, rule, text},
 };
@@ -25,6 +25,25 @@ use std::{
     sync::Arc,
 };
 
+const REFERENCE_FIELDS: [(&str, &str); 16] = [
+    ("date", "Year"),
+    ("DOI", "DOI"),
+    ("publicationTitle", "Journal"),
+    ("abstractNote", "Abstract"),
+    ("url", "URL"),
+    ("volume", "Volume"),
+    ("issue", "Issue"),
+    ("pages", "Pages"),
+    ("publisher", "Publisher"),
+    ("bookTitle", "Book title"),
+    ("proceedingsTitle", "Proceedings"),
+    ("ISBN", "ISBN"),
+    ("ISSN", "ISSN"),
+    ("language", "Language"),
+    ("edition", "Edition"),
+    ("citationKey", "Citation key"),
+];
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
     Library,
@@ -41,7 +60,6 @@ enum Filter {
     Starred,
     Recent,
     Missing,
-    Duplicates,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sort {
@@ -55,6 +73,7 @@ enum Sort {
 #[derive(Clone)]
 enum FormKind {
     Add,
+    Capture,
     Edit(String),
     NewFolder(Option<String>),
     RenameFolder(String),
@@ -70,11 +89,20 @@ enum FormKind {
         Option<(usize, Vec<[f64; 4]>)>,
     ),
     Project(Option<i64>),
+    ProjectFolder(i64),
+    ProjectClip(String, usize, Vec<[f64; 4]>),
+    ProjectEvidence(String, usize, Option<(i64, i64)>),
+    DeleteProjectItem(i64, i64, bool),
+    Highlight(String),
+    DeleteHighlight(String),
+    DeleteNote(String),
     DeleteProject(i64),
     SavedSearch,
     JumpPage,
     Citation(Vec<String>),
-    Import(PathBuf),
+    DuplicateReview(Arc<crate::logic::DuplicateResolution>),
+    MergePair(String, String),
+    Import(Arc<ZoteroDraft>),
     Bibliography(
         Arc<Vec<prometheia_library::BibliographyReference>>,
         Option<String>,
@@ -86,6 +114,23 @@ enum FormKind {
     Help,
     Proposal(String),
 }
+struct ZoteroDraft {
+    source: PathBuf,
+    linked_base: Option<PathBuf>,
+    previous_linked_base: Option<String>,
+    locations: BTreeMap<String, PathBuf>,
+    report: prometheia_library::ImportReport,
+}
+impl ZoteroDraft {
+    fn options(&self) -> prometheia_library::ZoteroImportOptions<'_> {
+        prometheia_library::ZoteroImportOptions {
+            linked_base: self.linked_base.as_deref(),
+            previous_linked_base: self.previous_linked_base.as_deref(),
+            locations: Some(&self.locations),
+        }
+    }
+}
+
 struct Form {
     kind: FormKind,
     title: String,
@@ -130,6 +175,7 @@ struct Preferences {
     appearance: Appearance,
     recent: Vec<String>,
     positions: BTreeMap<String, usize>,
+    citation_style: String,
 }
 impl Preferences {
     fn load(path: &std::path::Path) -> Self {
@@ -145,11 +191,16 @@ impl Preferences {
             },
             recent: serde_json::from_value(v["recent"].clone()).unwrap_or_default(),
             positions: serde_json::from_value(v["positions"].clone()).unwrap_or_default(),
+            citation_style: v["citationStyle"]
+                .as_str()
+                .filter(|style| matches!(*style, "apa" | "harvard1" | "vancouver"))
+                .unwrap_or("apa")
+                .into(),
         }
     }
     fn save(&self, path: &std::path::Path) {
         if let Ok(bytes) = serde_json::to_vec(
-            &json!({"appearance":self.appearance.name(),"recent":self.recent,"positions":self.positions}),
+            &json!({"appearance":self.appearance.name(),"recent":self.recent,"positions":self.positions,"citationStyle":self.citation_style}),
         ) {
             let _ = std::fs::write(path.join("gpui-ui.json"), bytes);
         }
@@ -184,11 +235,13 @@ pub struct Workspace {
     status: String,
     busy: bool,
     pdf_hits: Vec<PdfHit>,
+    pdf_match_mode: PdfMatchMode,
     pdf_search_revision: u64,
     search_pdf: bool,
     reader_tabs: Vec<ReaderTab>,
     active_tab: Option<usize>,
     annotations_open: bool,
+    contents_open: bool,
     selected_words: Option<(usize, Vec<usize>)>,
     reader_find: Entity<TextInput>,
     reader_find_query: String,
@@ -240,7 +293,7 @@ impl Workspace {
         let mut this = Self {
             library,
             directory,
-            catalog,
+            catalog: merge_catalog(catalog, &research.merged),
             research,
             searchable: vec![],
             sorted_references: vec![],
@@ -266,11 +319,13 @@ impl Workspace {
             status: String::new(),
             busy: false,
             pdf_hits: vec![],
+            pdf_match_mode: PdfMatchMode::All,
             pdf_search_revision: 0,
             search_pdf: false,
             reader_tabs: vec![],
             active_tab: None,
             annotations_open: true,
+            contents_open: false,
             selected_words: None,
             reader_find,
             reader_find_query: String::new(),
@@ -357,14 +412,6 @@ impl Workspace {
             .iter()
             .map(|id| self.research.merged.get(id).unwrap_or(id))
             .collect();
-        let mut duplicates = BTreeMap::new();
-        if self.filter == Filter::Duplicates {
-            for p in &self.catalog.references {
-                if let Some(doi) = p.fields.get("DOI").filter(|doi| !doi.trim().is_empty()) {
-                    *duplicates.entry(doi.to_lowercase()).or_insert(0usize) += 1;
-                }
-            }
-        }
         let folder_members: Option<BTreeSet<String>> = self.folder.as_ref().map(|id| {
             self.catalog
                 .references
@@ -415,9 +462,6 @@ impl Workspace {
                         Filter::Missing => {
                             p.attachments.iter().any(|a| a.missing_pdf_reason.is_some())
                         }
-                        Filter::Duplicates => p.fields.get("DOI").is_some_and(|d| {
-                            duplicates.get(&d.to_lowercase()).copied().unwrap_or(0) > 1
-                        }),
                     }
                     && words
                         .iter()
@@ -446,7 +490,7 @@ impl Workspace {
         let selected = self.paper().map(|p| p.id.clone());
         match (self.library.snapshot(), self.library.research()) {
             (Ok(catalog), Ok(research)) => {
-                self.catalog = catalog;
+                self.catalog = merge_catalog(catalog, &research.merged);
                 self.research = research;
                 self.selected =
                     selected.and_then(|id| self.catalog.references.iter().position(|p| p.id == id));
@@ -467,19 +511,24 @@ impl Workspace {
         self.query = query;
         self.selection.clear();
         self.anchor = None;
-        self.pdf_search_revision += 1;
         self.filter();
         self.request_thumbnail(cx);
         self.search_pdf = false;
+        self.refresh_pdf_hits(cx);
+    }
+
+    fn refresh_pdf_hits(&mut self, cx: &mut Context<Self>) {
+        self.pdf_search_revision += 1;
         self.pdf_hits.clear();
         if !self.query.trim().is_empty() {
             let revision = self.pdf_search_revision;
             let library = self.library.clone();
             let query = self.query.clone();
             let folder = self.folder.clone();
+            let mode = self.pdf_match_mode;
             let work = cx.background_spawn(async move {
                 library
-                    .search_pdf_index_in(&query, folder.as_deref())
+                    .search_pdf_index_with_mode(&query, folder.as_deref(), mode)
                     .map_err(|e| e.to_string())
             });
             cx.spawn(async move |entity, cx| {
@@ -488,7 +537,8 @@ impl Workspace {
                     if revision == this.pdf_search_revision {
                         if let Ok(hits) = result {
                             this.pdf_hits = hits;
-                            this.search_pdf = this.visible.is_empty() && !this.pdf_hits.is_empty();
+                            this.search_pdf = this.search_pdf
+                                || (this.visible.is_empty() && !this.pdf_hits.is_empty());
                         }
                         cx.notify();
                     }
@@ -733,42 +783,99 @@ impl Workspace {
         self.focus.focus(window, cx);
         cx.notify();
     }
+    pub fn apply_intent(&mut self, intent: Value, window: &mut Window, cx: &mut Context<Self>) {
+        let intent = crate::research::for_active_library(intent, &self.directory);
+        let source = &intent["source"];
+        match intent["type"].as_str() {
+            Some("wrong-library") => {
+                self.status = "This link belongs to a different library.".into();
+                cx.notify();
+            }
+            Some("open") => {
+                if let Some(attachment) = source["attachment"].as_str() {
+                    let page = source["page"]
+                        .as_str()
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(1);
+                    self.open_pdf(Some(attachment.into()), Some(page), cx);
+                }
+            }
+            Some("capture") => {
+                let value = |key: &str| source[key].as_str().unwrap_or("").to_owned();
+                let authors = source["authors"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                self.make_form(
+                    FormKind::Capture,
+                    "Review browser capture",
+                    vec![
+                        ("Title", value("title")),
+                        ("Authors", authors),
+                        ("Year", value("date")),
+                        ("DOI", value("doi")),
+                        ("Journal", value("journal")),
+                        ("Abstract", value("abstractNote")),
+                        ("Volume", value("volume")),
+                        ("Issue", value("issue")),
+                        ("Pages", value("pages")),
+                        ("URL", value("url")),
+                        ("PDF URL", value("pdfUrl")),
+                    ],
+                    "Review the reference and linked PDF before saving.".into(),
+                    window,
+                    cx,
+                );
+                if let Some(form) = self.dialog.as_mut() {
+                    form.checked = !value("pdfUrl").is_empty();
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn reference_form(&mut self, edit: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let (kind, fields) = if edit {
-            let Some(p) = self.paper() else { return };
+        let paper = if edit { self.paper() } else { None };
+        if edit && paper.is_none() {
+            return;
+        }
+        let kind = paper
+            .map(|paper| FormKind::Edit(paper.id.clone()))
+            .unwrap_or(FormKind::Add);
+        let mut fields = vec![
             (
-                FormKind::Edit(p.id.clone()),
-                vec![
-                    ("Title", p.title.clone()),
-                    ("Authors", p.authors.join("; ")),
-                    ("Year", p.fields.get("date").cloned().unwrap_or_default()),
-                    ("DOI", p.fields.get("DOI").cloned().unwrap_or_default()),
-                    (
-                        "Journal",
-                        p.fields
-                            .get("publicationTitle")
-                            .cloned()
-                            .unwrap_or_default(),
-                    ),
-                    (
-                        "Abstract",
-                        p.fields.get("abstractNote").cloned().unwrap_or_default(),
-                    ),
-                ],
-            )
-        } else {
+                "Title",
+                paper.map(|paper| paper.title.clone()).unwrap_or_default(),
+            ),
             (
-                FormKind::Add,
-                vec![
-                    ("Title", String::new()),
-                    ("Authors", String::new()),
-                    ("Year", String::new()),
-                    ("DOI", String::new()),
-                    ("Journal", String::new()),
-                    ("Abstract", String::new()),
-                ],
-            )
-        };
+                "Authors",
+                paper
+                    .map(|paper| paper.authors.join("; "))
+                    .unwrap_or_default(),
+            ),
+            (
+                "Type",
+                paper
+                    .map(|paper| paper.kind.clone())
+                    .unwrap_or_else(|| "journalArticle".into()),
+            ),
+        ];
+        for (key, label) in REFERENCE_FIELDS {
+            fields.push((
+                label,
+                paper
+                    .and_then(|paper| paper.fields.get(key))
+                    .cloned()
+                    .unwrap_or_default(),
+            ));
+        }
+        fields.push((
+            "Tags",
+            paper.map(|paper| paper.tags.join("; ")).unwrap_or_default(),
+        ));
         self.make_form(
             kind,
             if edit {
@@ -782,6 +889,53 @@ impl Workspace {
             cx,
         );
     }
+    fn lookup_form_doi(&mut self, cx: &mut Context<Self>) {
+        let doi = self.form_values(cx).get("DOI").cloned().unwrap_or_default();
+        let library = self.library.clone();
+        let task = cx.background_spawn(async move {
+            crate::doi::lookup(&library, &doi)
+                .and_then(|result| serde_json::to_value(result).map_err(|error| error.to_string()))
+        });
+        self.status = "Looking up DOI…".into();
+        cx.notify();
+        cx.spawn(async move |entity, cx| {
+            let result = task.await;
+            let _ = entity.update(cx, |this, cx| {
+                match result {
+                    Ok(metadata) => {
+                        if let Some(form) = this.dialog.as_mut() {
+                            for (label, input) in &form.fields {
+                                let field = match label.as_str() {
+                                    "Title" => "title",
+                                    "Authors" => "authors",
+                                    "Year" => "date",
+                                    "Journal" => "journal",
+                                    "DOI" => "doi",
+                                    "Abstract" => "abstractNote",
+                                    "URL" => "url",
+                                    "Volume" => "volume",
+                                    "Issue" => "issue",
+                                    "Pages" => "pages",
+                                    "Publisher" => "publisher",
+                                    _ => continue,
+                                };
+                                if input.read(cx).value().trim().is_empty() {
+                                    if let Some(value) = metadata["fields"][field].as_str() {
+                                        input.update(cx, |input, cx| input.set_value(value, cx));
+                                    }
+                                }
+                            }
+                        }
+                        this.status = "DOI metadata loaded.".into();
+                    }
+                    Err(error) => this.status = error,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn form_values(&self, cx: &App) -> BTreeMap<String, String> {
         self.dialog
             .as_ref()
@@ -805,19 +959,46 @@ impl Workspace {
         let fields = self.form_values(cx);
         let get = |key: &str| fields.get(key).cloned().unwrap_or_default();
         match kind {
+            FormKind::Capture => {
+                let source = prometheia_library::Capture {
+                    title: get("Title"),
+                    authors: get("Authors")
+                        .split(';')
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned)
+                        .collect(),
+                    date: get("Year"),
+                    doi: get("DOI"),
+                    journal: get("Journal"),
+                    abstract_note: get("Abstract"),
+                    volume: get("Volume"),
+                    issue: get("Issue"),
+                    pages: get("Pages"),
+                    url: get("URL"),
+                    collection: self.folder.clone(),
+                    pdf: None,
+                };
+                let download = form
+                    .checked
+                    .then(|| get("PDF URL"))
+                    .filter(|url| !url.trim().is_empty());
+                self.launch_task("Saving browser capture…", cx, move |library| {
+                    execute(library, ResearchAction::Capture { source, download })
+                        .map_err(|error| error.to_string())?;
+                    Ok("Paper saved.".into())
+                });
+            }
             FormKind::Add | FormKind::Edit(_) => {
                 let title = get("Title");
                 let authors = get("Authors");
                 let mut values = BTreeMap::new();
-                for (key, label) in [
-                    ("date", "Year"),
-                    ("DOI", "DOI"),
-                    ("publicationTitle", "Journal"),
-                    ("abstractNote", "Abstract"),
-                ] {
+                for (key, label) in REFERENCE_FIELDS {
                     values.insert(key.to_owned(), get(label));
                 }
                 let collection = self.folder.clone();
+                let reference_type = get("Type");
+                let tags = get("Tags");
                 self.launch_task("Saving reference…", cx, move |library| {
                     if let FormKind::Edit(id) = kind {
                         library.edit_reference(
@@ -825,6 +1006,8 @@ impl Workspace {
                             ReferenceEdit {
                                 title: Some(title),
                                 authors: Some(authors),
+                                kind: Some(reference_type),
+                                tags: Some(tags),
                                 fields: values,
                                 ..Default::default()
                             },
@@ -833,10 +1016,10 @@ impl Workspace {
                         library
                             .save_reference(ReferenceDraft {
                                 title,
-                                kind: "journalArticle".into(),
+                                kind: reference_type,
                                 authors,
                                 fields: values,
-                                tags: String::new(),
+                                tags,
                                 creators: vec![],
                                 collection,
                             })
@@ -924,6 +1107,113 @@ impl Workspace {
                     Ok("Note saved.".into())
                 });
             }
+            FormKind::Highlight(id) => {
+                let content = prometheia_library::HighlightText {
+                    text: get("Text"),
+                    comment: get("Comment"),
+                    color: get("Color"),
+                };
+                self.launch_task("Saving highlight…", cx, move |library| {
+                    library
+                        .change_highlight(&id, content)
+                        .map_err(|error| error.to_string())?;
+                    Ok("Highlight updated.".into())
+                });
+            }
+            FormKind::DeleteHighlight(id) => {
+                self.launch_task("Removing highlight…", cx, move |library| {
+                    library
+                        .remove_highlight(&id)
+                        .map_err(|error| error.to_string())?;
+                    Ok("Highlight removed.".into())
+                })
+            }
+            FormKind::DeleteNote(id) => self.launch_task("Removing note…", cx, move |library| {
+                library
+                    .remove_reader_note(&id)
+                    .map_err(|error| error.to_string())?;
+                Ok("Note removed.".into())
+            }),
+            FormKind::ProjectFolder(project) => {
+                let Some(folder) = choice else {
+                    self.status = "Choose a folder or No folder.".into();
+                    cx.notify();
+                    return;
+                };
+                self.launch_task("Linking project folder…", cx, move |library| {
+                    library
+                        .set_project_folder(
+                            project,
+                            (!folder.is_empty()).then_some(folder.as_str()),
+                        )
+                        .map_err(|error| error.to_string())?;
+                    Ok("Project folder updated.".into())
+                });
+            }
+            FormKind::ProjectClip(attachment, page, rects) => {
+                let Some(project) = choice.and_then(|id| id.parse::<i64>().ok()) else {
+                    self.status = "Choose a project.".into();
+                    cx.notify();
+                    return;
+                };
+                let clip = prometheia_library::Clip {
+                    source: prometheia_library::Source {
+                        attachment,
+                        page: page as u32,
+                    },
+                    rects,
+                    text: get("Clip"),
+                    image: String::new(),
+                };
+                self.launch_task("Saving project clip…", cx, move |library| {
+                    library
+                        .add_clip(project, clip)
+                        .map_err(|error| error.to_string())?;
+                    Ok("Clip saved to project.".into())
+                });
+            }
+            FormKind::ProjectEvidence(attachment, page, editing) => {
+                let Some((project, id)) =
+                    editing
+                        .map(|(project, id)| (project, Some(id)))
+                        .or_else(|| {
+                            choice
+                                .and_then(|id| id.parse::<i64>().ok())
+                                .map(|project| (project, None))
+                        })
+                else {
+                    self.status = "Choose a project.".into();
+                    cx.notify();
+                    return;
+                };
+                let row = prometheia_library::Evidence {
+                    source: prometheia_library::Source {
+                        attachment,
+                        page: page as u32,
+                    },
+                    method: get("Method"),
+                    sample: get("Sample"),
+                    finding: get("Finding"),
+                    limitation: get("Limitation"),
+                };
+                self.launch_task("Saving evidence…", cx, move |library| {
+                    library
+                        .write_evidence(project, id, row)
+                        .map_err(|error| error.to_string())?;
+                    Ok("Evidence saved.".into())
+                });
+            }
+            FormKind::DeleteProjectItem(project, id, clip) => {
+                self.launch_task("Removing project item…", cx, move |library| {
+                    (if clip {
+                        library.remove_clip(project, id)
+                    } else {
+                        library.remove_evidence(project, id)
+                    })
+                    .map_err(|error| error.to_string())?;
+                    Ok("Project item removed.".into())
+                })
+            }
             FormKind::Project(id) => {
                 let name = get("Name");
                 self.launch_task("Saving project…", cx, move |l| {
@@ -947,15 +1237,23 @@ impl Workspace {
                 let query = self.query.clone();
                 let pdf = self.search_pdf;
                 let folder = self.folder.clone();
+                let mode = self.pdf_match_mode;
                 self.launch_task("Saving search…", cx, move |l| {
-                    l.save_search_in(&name, &query, pdf, folder.as_deref())
+                    l.save_search_with_mode(&name, &query, pdf, folder.as_deref(), mode)
                         .map_err(|e| e.to_string())?;
                     Ok("Search saved.".into())
                 });
             }
-            FormKind::Import(path) => {
+            FormKind::Import(draft) => {
+                let previous_root = get("Previous linked folder");
                 self.launch_task("Importing Zotero library…", cx, move |l| {
-                    let report = l.import_zotero(&path, None).map_err(|e| e.to_string())?;
+                    let mut options = draft.options();
+                    if !previous_root.trim().is_empty() {
+                        options.previous_linked_base = Some(previous_root.trim());
+                    }
+                    let report = l
+                        .import_zotero_with_options(&draft.source, &options)
+                        .map_err(|e| e.to_string())?;
                     Ok(format!(
                         "Imported {} references and {} PDFs. {} PDFs missing.",
                         report.references,
@@ -993,6 +1291,46 @@ impl Workspace {
                     cx.notify();
                 }
             },
+            FormKind::DuplicateReview(plan) => {
+                if plan.groups.is_empty() {
+                    self.close_form(window, cx);
+                    return;
+                }
+                self.launch_task("Combining duplicate records…", cx, move |library| {
+                    let current = crate::logic::duplicates(&library)?;
+                    if current != *plan {
+                        return Err("The library changed. Refresh the duplicate preview.".into());
+                    }
+                    let pairs: Vec<_> = current
+                        .groups
+                        .into_iter()
+                        .flat_map(|group| {
+                            group
+                                .copies
+                                .into_iter()
+                                .map(move |copy| (group.keeper.clone(), copy))
+                        })
+                        .collect();
+                    library
+                        .merge_refs_batch(&pairs)
+                        .map_err(|error| error.to_string())?;
+                    Ok(format!("Combined {} duplicate records.", pairs.len()))
+                });
+            }
+            FormKind::MergePair(left, right) => {
+                let Some(keeper) = choice else {
+                    self.status = "Choose the record to keep.".into();
+                    cx.notify();
+                    return;
+                };
+                let alias = if keeper == left { right } else { left };
+                self.launch_task("Combining references…", cx, move |library| {
+                    library
+                        .merge_refs(&keeper, &alias)
+                        .map_err(|error| error.to_string())?;
+                    Ok("References combined.".into())
+                });
+            }
             FormKind::AgentAccess => self.save_agent(cx),
             FormKind::Cloud => self.start_cloud(fields, cx),
             FormKind::CloudQuestion => self.answer_cloud(get("Answer"), cx),
@@ -1022,38 +1360,261 @@ impl Workspace {
         let selected = self.paper().map(|p| p.id.clone());
         let folder = self.folder.clone();
         let _ = window;
-        cx.spawn(async move|entity,cx|{
-            let selected_paths=chooser.await;
-            let _=entity.update(cx,|this,cx|{
-                match selected_paths {
-                    Ok(Ok(Some(paths))) if !paths.is_empty()=>{
-                        let path=paths[0].clone();
-                        match mode {
-                            "import"=>{
-                                if path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "bib" | "bibtex" | "ris")) {
-                                    this.preview_bibliography(path, folder, cx);
-                                    return;
-                                }
-                                let l=this.library.clone();let p=path.clone();
-                                let task=cx.background_spawn(async move{l.preview_zotero(&p,None)});
-                                this.status="Inspecting Zotero library…".into();cx.notify();
-                                cx.spawn(async move|entity,cx|{let result=task.await;let _=entity.update(cx,|this,cx|{match result{
-                                    Ok(report)=>{this.status=String::new();this.dialog=Some(Form{kind:FormKind::Import(path),title:"Import from Zotero".into(),fields:vec![],message:format!("{} references · {} folders · {} PDFs · {} missing PDFs",report.references,report.collections,report.pdfs,report.missing_pdfs.len()),choice:None,checked:false});}
-                                    Err(e)=>this.status=e.to_string()}cx.notify();});}).detach();
+        cx.spawn(async move |entity, cx| {
+            let selected_paths = chooser.await;
+            let _ = entity.update(cx, |this, cx| match selected_paths {
+                Ok(Ok(Some(paths))) if !paths.is_empty() => {
+                    let path = paths[0].clone();
+                    match mode {
+                        "import" => {
+                            if path
+                                .extension()
+                                .and_then(|ext| ext.to_str())
+                                .is_some_and(|ext| {
+                                    matches!(
+                                        ext.to_ascii_lowercase().as_str(),
+                                        "bib" | "bibtex" | "ris"
+                                    )
+                                })
+                            {
+                                this.preview_bibliography(path, folder, cx);
+                                return;
                             }
-                            "pdfs"=>this.launch_task("Importing PDFs…",cx,move|l|{let report=l.add_local_pdfs(&paths,folder.as_deref()).map_err(|e|e.to_string())?;Ok(format!("{} PDFs added · {} already present",report.added,report.existing))}),
-                            "attach"=>{if let Some(id)=selected{this.launch_task("Attaching PDF…",cx,move|l|{l.attach_pdf(&id,&path).map_err(|e|e.to_string())?;Ok("PDF attached.".into())});}}
-                            "sync"=>this.launch_task("Saving sync destination…",cx,move|l|{l.configure_sync(Some(SyncTarget::Folder{path:path.to_string_lossy().to_string()}),false).map_err(|e|e.to_string())?;Ok("Sync folder connected.".into())}),
-                            "backup"=>this.launch_task("Creating backup…",cx,move|l|{let report=l.create_backup(&path).map_err(|e|e.to_string())?;Ok(format!("Backup saved to {}",report.directory.display()))}),
-                            _=>{}
+                            this.preview_zotero(path, None, None, BTreeMap::new(), cx);
                         }
+                        "pdfs" => this.launch_task("Importing PDFs…", cx, move |l| {
+                            let report = l
+                                .add_local_pdfs(&paths, folder.as_deref())
+                                .map_err(|e| e.to_string())?;
+                            Ok(format!(
+                                "{} PDFs added · {} already present",
+                                report.added, report.existing
+                            ))
+                        }),
+                        "attach" => {
+                            if let Some(id) = selected {
+                                this.launch_task("Attaching PDF…", cx, move |l| {
+                                    l.attach_pdf(&id, &path).map_err(|e| e.to_string())?;
+                                    Ok("PDF attached.".into())
+                                });
+                            }
+                        }
+                        "sync" => this.launch_task("Saving sync destination…", cx, move |l| {
+                            l.configure_sync(
+                                Some(SyncTarget::Folder {
+                                    path: path.to_string_lossy().to_string(),
+                                }),
+                                false,
+                            )
+                            .map_err(|e| e.to_string())?;
+                            Ok("Sync folder connected.".into())
+                        }),
+                        "backup" => this.launch_task("Creating backup…", cx, move |l| {
+                            let report = l.create_backup(&path).map_err(|e| e.to_string())?;
+                            Ok(format!("Backup saved to {}", report.directory.display()))
+                        }),
+                        _ => {}
                     }
-                    Ok(Ok(None))=>{}
-                    _=>{this.status="File selection was unavailable.".into();cx.notify();}
                 }
+                Ok(Ok(None)) => {}
+                _ => {
+                    this.status = "File selection was unavailable.".into();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+    fn preview_zotero(
+        &mut self,
+        source: PathBuf,
+        linked_base: Option<PathBuf>,
+        previous_linked_base: Option<String>,
+        locations: BTreeMap<String, PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let library = self.library.clone();
+        self.status = "Inspecting Zotero library…".into();
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            let options = prometheia_library::ZoteroImportOptions {
+                linked_base: linked_base.as_deref(),
+                previous_linked_base: previous_linked_base.as_deref(),
+                locations: Some(&locations),
+            };
+            let report = library
+                .preview_zotero_with_options(&source, &options)
+                .map_err(|error| error.to_string())?;
+            Ok::<_, String>(ZoteroDraft {
+                source,
+                linked_base,
+                previous_linked_base,
+                locations,
+                report,
+            })
+        });
+        cx.spawn(async move|entity,cx|{
+            let result=task.await;
+            let _=entity.update(cx,|this,cx|{
+                match result {
+                    Ok(draft)=>{
+                        this.status.clear();
+                        let report=&draft.report;
+                        let message=format!("{} references · {} folders · {} PDFs · {} PDFs missing · {} existing references · {} PDFs restored",report.references,report.collections,report.pdfs,report.missing_pdfs.len(),report.existing_references,report.restored_pdfs);
+                        let previous=draft.previous_linked_base.clone().unwrap_or_default();
+                        let theme=this.theme();
+                        let field=cx.new(|cx|{let mut field=TextInput::new(cx,"Previous linked folder",&previous);field.background=theme.surface;field.foreground=theme.ink;field.muted=theme.muted;field});
+                        this.dialog=Some(Form{kind:FormKind::Import(Arc::new(draft)),title:"Import from Zotero".into(),fields:vec![("Previous linked folder".into(),field)],message,choice:None,checked:false});
+                    }
+                    Err(error)=>this.status=error,
+                }
+                cx.notify();
             });
         }).detach();
     }
+
+    fn repair_zotero(&mut self, missing: Option<String>, cx: &mut Context<Self>) {
+        let Some(form) = self.dialog.as_ref() else {
+            return;
+        };
+        let FormKind::Import(draft) = &form.kind else {
+            return;
+        };
+        let draft = draft.clone();
+        let previous = self
+            .form_values(cx)
+            .get("Previous linked folder")
+            .filter(|value| !value.trim().is_empty())
+            .cloned();
+        let chooser = cx.prompt_for_paths(PathPromptOptions {
+            files: missing.is_some(),
+            directories: missing.is_none(),
+            multiple: false,
+            prompt: Some(
+                if missing.is_some() {
+                    "Locate missing PDF"
+                } else {
+                    "Choose linked attachment folder"
+                }
+                .into(),
+            ),
+        });
+        cx.spawn(async move |entity, cx| {
+            let Ok(Ok(Some(paths))) = chooser.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = entity.update(cx, |this, cx| {
+                let mut locations = draft.locations.clone();
+                let mut linked_base = draft.linked_base.clone();
+                if let Some(id) = missing {
+                    locations.insert(id, path);
+                } else {
+                    linked_base = Some(path);
+                }
+                this.preview_zotero(draft.source.clone(), linked_base, previous, locations, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn migration_preview(&self, draft: &ZoteroDraft, cx: &mut Context<Self>) -> gpui::Div {
+        let t = self.theme();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(text(
+                draft
+                    .linked_base
+                    .as_ref()
+                    .map(|path| format!("Linked attachments: {}", path.display()))
+                    .unwrap_or_else(|| {
+                        "Choose the folder containing linked Zotero PDFs if any are missing.".into()
+                    }),
+                12.,
+                t.muted,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        button(
+                            "zotero-linked-base",
+                            "Choose linked folder",
+                            Some("folder"),
+                            t,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.repair_zotero(None, cx))),
+                    )
+                    .child(
+                        button(
+                            "zotero-refresh-preview",
+                            "Refresh preview",
+                            Some("rotate"),
+                            t,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(Form {
+                                kind: FormKind::Import(draft),
+                                ..
+                            }) = this.dialog.as_ref()
+                            {
+                                let draft = draft.clone();
+                                let previous = this
+                                    .form_values(cx)
+                                    .get("Previous linked folder")
+                                    .filter(|value| !value.trim().is_empty())
+                                    .cloned();
+                                this.preview_zotero(
+                                    draft.source.clone(),
+                                    draft.linked_base.clone(),
+                                    previous,
+                                    draft.locations.clone(),
+                                    cx,
+                                );
+                            }
+                        })),
+                    ),
+            )
+            .children(
+                draft
+                    .report
+                    .missing_pdfs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, missing)| {
+                        let id = missing.id.clone();
+                        div()
+                            .border_b_1()
+                            .border_color(rgb(t.line))
+                            .py_2()
+                            .child(heading(missing.title.clone(), 13., t))
+                            .child(text(
+                                format!("{} · {}", missing.filename, missing.reason),
+                                12.,
+                                t.muted,
+                            ))
+                            .child(
+                                quiet_button(
+                                    ("missing-zotero", index),
+                                    "Locate PDF",
+                                    Some("folder"),
+                                    t,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| this.repair_zotero(Some(id.clone()), cx),
+                                )),
+                            )
+                    }),
+            )
+    }
+
     fn preview_bibliography(
         &mut self,
         path: PathBuf,
@@ -1138,52 +1699,98 @@ impl Workspace {
             .into())
         });
     }
-    fn copy_citation(&mut self, bibtex: bool, cx: &mut Context<Self>) {
-        let ids = self.selected_ids();
-        let papers = self
-            .catalog
-            .references
-            .iter()
-            .filter(|p| ids.contains(&p.id));
-        let content = papers
-            .map(|p| {
-                if bibtex {
-                    bibtex_entry(p)
-                } else {
-                    formatted_citation(p)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        if !content.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(content));
-            self.status = if bibtex {
-                "BibTeX copied."
-            } else {
-                "Citation copied."
-            }
-            .into();
-            cx.notify();
+    fn citation_ids(&self) -> Vec<String> {
+        match self.dialog.as_ref().map(|form| &form.kind) {
+            Some(FormKind::Citation(ids)) => ids.clone(),
+            _ => self.selected_ids(),
         }
     }
-    fn export_bibtex(&mut self, cx: &mut Context<Self>) {
-        let ids = self.selected_ids();
-        let bibliography = self
+
+    fn citation_text(&self, inline: bool) -> Result<String, String> {
+        let ids = self.citation_ids();
+        self.catalog
+            .references
+            .iter()
+            .filter(|paper| ids.contains(&paper.id))
+            .map(|paper| {
+                crate::logic::citation(paper, &self.preferences.citation_style).map(|citation| {
+                    if inline {
+                        citation.inline
+                    } else {
+                        citation.plain
+                    }
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(|rows| rows.join("\n\n"))
+    }
+
+    fn bibliography_text(&self, operation: &str) -> Result<String, String> {
+        let ids = self.citation_ids();
+        let items: Vec<_> = self
             .catalog
             .references
             .iter()
-            .filter(|p| ids.contains(&p.id))
-            .map(bibtex_entry)
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        let prompt = cx.prompt_for_new_path(&self.directory, Some("references.bib"));
+            .filter(|paper| ids.contains(&paper.id))
+            .collect();
+        crate::logic::call(operation, json!({"items":items}))
+    }
+
+    fn copy_citation(&mut self, bibtex: bool, cx: &mut Context<Self>) {
+        let result = if bibtex {
+            self.bibliography_text("bibliography")
+        } else {
+            self.citation_text(false)
+        };
+        match result {
+            Ok(content) if !content.is_empty() => {
+                cx.write_to_clipboard(ClipboardItem::new_string(content));
+                self.status = if bibtex {
+                    "BibTeX copied."
+                } else {
+                    "Citation copied."
+                }
+                .into();
+            }
+            Ok(_) => self.status = "Choose a reference.".into(),
+            Err(error) => self.status = error,
+        }
+        cx.notify();
+    }
+
+    fn export_bibtex(&mut self, cx: &mut Context<Self>) {
+        self.export_bibliography(false, cx);
+    }
+
+    fn export_bibliography(&mut self, csl: bool, cx: &mut Context<Self>) {
+        let bibliography = match self.bibliography_text(if csl { "csl" } else { "bibliography" }) {
+            Ok(value) => value,
+            Err(error) => {
+                self.status = error;
+                cx.notify();
+                return;
+            }
+        };
+        let prompt = cx.prompt_for_new_path(
+            &self.directory,
+            Some(if csl {
+                "references.json"
+            } else {
+                "references.bib"
+            }),
+        );
         cx.spawn(async move |weak, cx| {
             let result = prompt.await;
             let _ = weak.update(cx, |this, cx| {
                 if let Ok(Ok(Some(path))) = result {
-                    this.status = match prometheia_library::export_bibtex(&path, &bibliography) {
-                        Ok(_) => "BibTeX exported.".into(),
-                        Err(e) => e.to_string(),
+                    let result = if csl {
+                        prometheia_library::export_csl_json(&path, &bibliography)
+                    } else {
+                        prometheia_library::export_bibtex(&path, &bibliography)
+                    };
+                    this.status = match result {
+                        Ok(_) => "Bibliography exported.".into(),
+                        Err(error) => error.to_string(),
                     };
                     cx.notify();
                 }
@@ -1191,6 +1798,93 @@ impl Workspace {
         })
         .detach();
     }
+
+    fn open_duplicates(&mut self, cx: &mut Context<Self>) {
+        self.status = "Checking duplicate references…".into();
+        cx.notify();
+        let library = self.library.clone();
+        let task = cx.background_spawn(async move { crate::logic::duplicates(&library) });
+        cx.spawn(async move|entity,cx|{
+            let result=task.await;
+            let _=entity.update(cx,|this,cx|{
+                match result{
+                    Ok(resolution)=>{
+                        let message=format!("{} automatically resolvable groups · {} ambiguous groups for manual review",resolution.groups.len(),resolution.review);
+                        this.dialog=Some(Form{kind:FormKind::DuplicateReview(Arc::new(resolution)),title:"Resolve duplicates".into(),fields:vec![],message,choice:None,checked:false});this.status.clear();
+                    }
+                    Err(error)=>this.status=error,
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn duplicate_view(
+        &self,
+        plan: &crate::logic::DuplicateResolution,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let t = self.theme();
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .children(plan.groups.iter().map(|group| {
+                div()
+                    .border_b_1()
+                    .border_color(rgb(t.line))
+                    .pb_2()
+                    .child(heading(group.title.clone(), 14., t))
+                    .child(text(
+                        format!("{} · combine {} copies", group.reason, group.copies.len()),
+                        12.,
+                        t.muted,
+                    ))
+            }))
+            .when(!plan.pairs.is_empty(), |node| {
+                node.child(heading("Review individually", 14., t))
+            })
+            .children(plan.pairs.iter().enumerate().filter_map(|(index, pair)| {
+                let left = self
+                    .catalog
+                    .references
+                    .iter()
+                    .find(|reference| reference.id == pair.left)?;
+                let right = self
+                    .catalog
+                    .references
+                    .iter()
+                    .find(|reference| reference.id == pair.right)?;
+                let (left_id, right_id) = (left.id.clone(), right.id.clone());
+                let message = format!(
+                    "{}\n{}\nChoose which record to keep.",
+                    left.title, right.title
+                );
+                Some(
+                    div()
+                        .border_b_1()
+                        .border_color(rgb(t.line))
+                        .pb_2()
+                        .child(text(pair.reason.clone(), 12., t.muted))
+                        .child(text(left.title.clone(), 13., t.ink))
+                        .child(text(right.title.clone(), 13., t.ink))
+                        .child(
+                            quiet_button(("review-pair", index), "Review merge", Some("check"), t)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.make_form(
+                                        FormKind::MergePair(left_id.clone(), right_id.clone()),
+                                        "Review merge",
+                                        vec![],
+                                        message.clone(),
+                                        window,
+                                        cx,
+                                    )
+                                })),
+                        ),
+                )
+            }))
+    }
+
     fn open_pdf(
         &mut self,
         attachment: Option<String>,
@@ -1337,6 +2031,14 @@ impl Workspace {
             .detach();
         }
     }
+    fn clear_reader_search(&mut self, cx: &mut Context<Self>) {
+        self.reader_find_query.clear();
+        self.reader_find_hits.clear();
+        self.reader_find
+            .update(cx, |input, cx| input.set_value("", cx));
+        self.selected_words = None;
+    }
+
     fn reader_find_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.reader_find.read(cx).value().to_owned();
         if text == self.reader_find_query {
@@ -1353,6 +2055,7 @@ impl Workspace {
         }
         let path = tab.path.clone();
         let query = self.reader_find_query.to_lowercase();
+        let requested_query = self.reader_find_query.clone();
         let id = tab.attachment.clone();
         let task = cx.background_spawn(async move {
             let output = std::process::Command::new("pdftotext")
@@ -1372,10 +2075,11 @@ impl Workspace {
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             let _ = weak.update(cx, |this, cx| {
-                if this
-                    .active_tab
-                    .and_then(|i| this.reader_tabs.get(i))
-                    .is_some_and(|t| t.attachment == id)
+                if this.reader_find_query == requested_query
+                    && this
+                        .active_tab
+                        .and_then(|i| this.reader_tabs.get(i))
+                        .is_some_and(|t| t.attachment == id)
                 {
                     this.reader_find_hits = result.unwrap_or_default();
                     if let Some(page) = this.reader_find_hits.first().copied() {
@@ -2180,7 +2884,7 @@ impl Workspace {
                         .border_color(rgb(t.line))
                         .overflow_hidden()
                         .children(preview.map(|image| {
-                            img(ImageSource::Image(image))
+                            img(ImageSource::Render(image))
                                 .size_full()
                                 .object_fit(gpui::ObjectFit::Cover)
                         }))
@@ -2278,6 +2982,32 @@ impl Workspace {
                 })),
             );
         let results = div()
+            .id("native-library-drop")
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                let paths: Vec<_> = paths
+                    .paths()
+                    .iter()
+                    .filter(|path| {
+                        path.extension()
+                            .and_then(|ext| ext.to_str())
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+                    })
+                    .cloned()
+                    .collect();
+                if paths.is_empty() {
+                    return;
+                }
+                let folder = this.folder.clone();
+                this.launch_task("Importing dropped PDFs…", cx, move |library| {
+                    let report = library
+                        .add_local_pdfs(&paths, folder.as_deref())
+                        .map_err(|error| error.to_string())?;
+                    Ok(format!(
+                        "{} PDFs added · {} already present",
+                        report.added, report.existing
+                    ))
+                });
+            }))
             .flex_1()
             .min_w_0()
             .h_full()
@@ -2584,10 +3314,14 @@ impl Workspace {
             .id("pdf-results-list")
             .flex_1()
             .overflow_y_scroll()
+            .child(div().flex().gap_1().px_2().py_2().children([("All words",PdfMatchMode::All),("Nearby",PdfMatchMode::Near),("Exact phrase",PdfMatchMode::Phrase),("Any word",PdfMatchMode::Any)].into_iter().map(|(label,mode)|quiet_button(label,label,None,t).when(self.pdf_match_mode==mode,|node|node.bg(rgb(t.tint))).on_click(cx.listener(move|this,_,_,cx|{this.pdf_match_mode=mode;this.refresh_pdf_hits(cx);})))) )
             .children(self.pdf_hits.iter().enumerate().map(|(i, hit)| {
                 let id = hit.attachment.clone();
                 let page = hit.page as usize;
                 let passage = hit.excerpt.clone();
+                let source_id=id.clone();
+                let quote=hit.excerpt.clone();
+                let title=hit.title.clone();
                 div()
                     .id(("hit", i))
                     .w_full()
@@ -2607,6 +3341,14 @@ impl Workspace {
                             .child(text(format!("Page {page}"), 12., t.muted)),
                     )
                     .child(text(passage, 13., t.muted).mt_1().line_height(px(20.)))
+                    .child(quiet_button(("copy-passage",i),"Copy with citation",Some("copy"),t).on_click(cx.listener(move|this,_,_,cx|{
+                        cx.stop_propagation();
+                        let library=prometheia_library::AgentLibrary::source_library_id(&this.directory).unwrap_or_default();
+                        let attachment=percent_encoding::utf8_percent_encode(&source_id,percent_encoding::NON_ALPHANUMERIC).to_string();
+                        cx.write_to_clipboard(ClipboardItem::new_string(format!("{}\n\n{} · PDF p. {}\nprometheia://open?attachment={}&page={}&library={}",quote,title,page,attachment,page,library)));
+                        this.status="Passage and source link copied.".into();
+                        cx.notify();
+                    })))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_pdf(Some(id.clone()), Some(page), cx)
                     }))
@@ -2661,7 +3403,7 @@ impl Workspace {
                                     .as_ref()
                                     .filter(|(id, _)| id == &file.id)
                                     .map(|(_, image)| {
-                                        img(ImageSource::Image(image.image.clone()))
+                                        img(ImageSource::Render(image.image.clone()))
                                             .size_full()
                                             .object_fit(gpui::ObjectFit::Contain)
                                     }),
@@ -2980,6 +3722,85 @@ impl Workspace {
         }
         cx.notify();
     }
+    fn rotate_pdf(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab.and_then(|i| self.reader_tabs.get_mut(i)) {
+            tab.rotation = (tab.rotation + 90) % 360;
+            tab.revision += 1;
+            tab.images.clear();
+            tab.pending.clear();
+            tab.errors.clear();
+            tab.scroll.remeasure();
+            tab.scroll.scroll_to(ListOffset {
+                item_ix: tab.page - 1,
+                offset_in_item: px(0.),
+            });
+        }
+        self.selected_words = None;
+        cx.notify();
+    }
+
+    fn follow_pdf_link(&mut self, target: &LinkTarget, cx: &mut Context<Self>) {
+        match target {
+            LinkTarget::Page(page) => self.jump_page(*page, cx),
+            LinkTarget::Uri(uri) => cx.open_url(uri),
+        }
+    }
+
+    fn reader_contents(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let t = self.theme();
+        let tab = &self.reader_tabs[self.active_tab.unwrap()];
+        div()
+            .id("pdf-contents")
+            .w(px(240.))
+            .h_full()
+            .flex_none()
+            .overflow_y_scroll()
+            .bg(rgb(t.surface))
+            .border_r_1()
+            .border_color(rgb(t.line))
+            .p_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(heading("Contents", 16., t))
+                    .child(
+                        quiet_button("contents-close", "", Some("close"), t).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.contents_open = false;
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            )
+            .when(tab.outline.is_empty(), |node| {
+                node.child(text("This PDF has no bookmarks.", 13., t.muted).mt_3())
+            })
+            .children(tab.outline.iter().enumerate().map(|(i, entry)| {
+                let target = entry.target.clone();
+                div()
+                    .id(("outline-entry", i))
+                    .pl(px(8. + entry.depth.min(8) as f32 * 10.))
+                    .py_2()
+                    .rounded(px(6.))
+                    .when(target.is_some(), |node| {
+                        node.cursor_pointer()
+                            .hover(move |node| node.bg(rgb(t.hover)))
+                    })
+                    .child(text(
+                        entry.title.clone(),
+                        13.,
+                        if target.is_some() { t.ink } else { t.muted },
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(target) = &target {
+                            this.follow_pdf_link(target, cx);
+                        }
+                    }))
+            }))
+    }
+
     fn reader_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let t = self.theme();
         let Some(i) = self.active_tab else {
@@ -2993,10 +3814,12 @@ impl Workspace {
         let count = tab.count;
         let zoom = tab.zoom;
         let notes_open = self.annotations_open;
-        let width =
-            (f32::from(window.viewport_size().width) - if notes_open { 326. } else { 0. } - 52.)
-                .clamp(240., 780.)
-                * zoom;
+        let width = (f32::from(window.viewport_size().width)
+            - if notes_open { 326. } else { 0. }
+            - if self.contents_open { 246. } else { 0. }
+            - 52.)
+            .clamp(240., 780.)
+            * zoom;
         let height = width * 1.294 + 24.;
         let tabs = div()
             .h(px(40.))
@@ -3046,6 +3869,7 @@ impl Workspace {
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.active_tab = Some(n);
+                        this.clear_reader_search(cx);
                         this.record_reading();
                         cx.notify();
                     }))
@@ -3062,6 +3886,14 @@ impl Workspace {
             .child(
                 quiet_button("back-library", "Library", Some("back"), t)
                     .on_click(cx.listener(|this, _, _, cx| this.go(View::Library, cx))),
+            )
+            .child(
+                quiet_button("toggle-contents", "", Some("contents"), t)
+                    .when(self.contents_open, |node| node.bg(rgb(t.tint)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.contents_open = !this.contents_open;
+                        cx.notify();
+                    })),
             )
             .child(heading(title, 15., t).flex_1().min_w_0().truncate())
             .child(
@@ -3111,6 +3943,10 @@ impl Workspace {
             .child(
                 quiet_button("zoom-in", "", Some("plus"), t)
                     .on_click(cx.listener(|this, _, _, cx| this.zoom(0.25, cx))),
+            )
+            .child(
+                quiet_button("rotate-pdf", "", Some("rotate"), t)
+                    .on_click(cx.listener(|this, _, _, cx| this.rotate_pdf(cx))),
             )
             .child(
                 quiet_button("toggle-notes", "Annotations", Some("panel"), t)
@@ -3191,6 +4027,7 @@ impl Workspace {
         )
         .h_full()
         .w_full();
+        let contents = self.contents_open.then(|| self.reader_contents(cx));
         let notes = if notes_open {
             Some(self.reader_notes(cx))
         } else {
@@ -3209,6 +4046,7 @@ impl Workspace {
                     .min_h_0()
                     .min_w_0()
                     .flex()
+                    .children(contents)
                     .child(
                         div()
                             .id("reader-stage")
@@ -3249,11 +4087,12 @@ impl Workspace {
             return;
         };
         let (end_x, end_y) = (f32::from(event.position.x), f32::from(event.position.y));
+        let (display_width, display_height) = image.display_dimensions();
         let convert = |x: f32, y: f32| {
             (
-                (x - f32::from(bounds.origin.x)) as f64 * image.pdf_width
+                (x - f32::from(bounds.origin.x)) as f64 * display_width
                     / f64::from(bounds.size.width),
-                (y - f32::from(bounds.origin.y)) as f64 * image.pdf_height
+                (y - f32::from(bounds.origin.y)) as f64 * display_height
                     / f64::from(bounds.size.height),
             )
         };
@@ -3264,10 +4103,8 @@ impl Workspace {
             .iter()
             .enumerate()
             .filter(|(_, w)| {
-                w.rect[0] <= rect[2]
-                    && w.rect[2] >= rect[0]
-                    && w.rect[1] <= rect[3]
-                    && w.rect[3] >= rect[1]
+                let word = image.display_rect(w.rect);
+                word[0] <= rect[2] && word[2] >= rect[0] && word[1] <= rect[3] && word[3] >= rect[1]
             })
             .map(|(i, _)| i)
             .collect::<Vec<_>>();
@@ -3341,8 +4178,9 @@ impl Workspace {
             .map(|image| width * image.height / image.width)
             .unwrap_or(height - 24.);
         let content = if let Some(image) = page_image {
-            let sx = width / image.pdf_width as f32;
-            let sy = display_height / image.pdf_height as f32;
+            let (pdf_width, pdf_height) = image.display_dimensions();
+            let sx = width / pdf_width as f32;
+            let sy = display_height / pdf_height as f32;
             let source = self.catalog.references.iter().find(|p| p.id == tab.paper);
             let marks = source
                 .into_iter()
@@ -3367,7 +4205,7 @@ impl Workspace {
                 .overflow_hidden()
                 .cursor(gpui::CursorStyle::IBeam)
                 .child(
-                    img(ImageSource::Image(image.image.clone()))
+                    img(ImageSource::Render(image.image.clone()))
                         .size_full()
                         .object_fit(gpui::ObjectFit::Contain),
                 )
@@ -3395,11 +4233,17 @@ impl Workspace {
                                 r[2].as_f64()?,
                                 r[3].as_f64()?,
                             );
+                            let [x1, y1, x2, y2] = image.display_rect([
+                                x1,
+                                image.pdf_height - y2,
+                                x2,
+                                image.pdf_height - y1,
+                            ]);
                             Some(
                                 div()
                                     .absolute()
                                     .left(px(x1 as f32 * sx))
-                                    .top(px(display_height - y2 as f32 * sy))
+                                    .top(px(y1 as f32 * sy))
                                     .w(px((x2 - x1).abs() as f32 * sx))
                                     .h(px((y2 - y1).abs() as f32 * sy))
                                     .bg(gpui::rgba((color << 8) | 0x73)),
@@ -3411,15 +4255,37 @@ impl Workspace {
                         .iter()
                         .filter_map(|i| image.words.get(*i))
                         .map(|w| {
+                            let [x1, y1, x2, y2] = image.display_rect(w.rect);
                             div()
                                 .absolute()
-                                .left(px(w.rect[0] as f32 * sx))
-                                .top(px(w.rect[1] as f32 * sy))
-                                .w(px((w.rect[2] - w.rect[0]) as f32 * sx))
-                                .h(px((w.rect[3] - w.rect[1]) as f32 * sy))
+                                .left(px(x1 as f32 * sx))
+                                .top(px(y1 as f32 * sy))
+                                .w(px((x2 - x1) as f32 * sx))
+                                .h(px((y2 - y1) as f32 * sy))
                                 .bg(gpui::rgba(0x2448df45))
                         }),
                 )
+                .children(image.links.iter().enumerate().map(|(index, link)| {
+                    let [x1, y1, x2, y2] = image.display_rect(link.rect);
+                    let target = link.target.clone();
+                    div()
+                        .id(("pdf-link", page * 1000 + index))
+                        .absolute()
+                        .left(px(x1 as f32 * sx))
+                        .top(px(y1 as f32 * sy))
+                        .w(px((x2 - x1).abs() as f32 * sx))
+                        .h(px((y2 - y1).abs() as f32 * sy))
+                        .cursor_pointer()
+                        .hover(move |node| node.bg(gpui::rgba(0x2448df25)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.follow_pdf_link(&target, cx);
+                        }))
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event, _, cx| {
@@ -3454,8 +4320,65 @@ impl Workspace {
             .items_center()
             .pt_2()
             .child(content)
-            .child(text(format!("{page}"), 11., t.muted).mt_1())
+            .child(
+                text(
+                    page_image
+                        .and_then(|image| image.label.clone())
+                        .unwrap_or_else(|| page.to_string()),
+                    11.,
+                    t.muted,
+                )
+                .mt_1(),
+            )
     }
+    fn project_clip_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((page, passage, rects)) = self.selected_pdf_text() else {
+            self.status = "Select some PDF text first.".into();
+            cx.notify();
+            return;
+        };
+        let Some(tab) = self
+            .active_tab
+            .and_then(|index| self.reader_tabs.get(index))
+        else {
+            return;
+        };
+        self.make_form(
+            FormKind::ProjectClip(tab.attachment.clone(), page, rects),
+            "Clip to project",
+            vec![("Clip", passage)],
+            String::new(),
+            window,
+            cx,
+        );
+    }
+
+    fn project_evidence_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self
+            .active_tab
+            .and_then(|index| self.reader_tabs.get(index))
+        else {
+            return;
+        };
+        let finding = self
+            .selected_pdf_text()
+            .map(|(_, text, _)| text)
+            .unwrap_or_default();
+        self.make_form(
+            FormKind::ProjectEvidence(tab.attachment.clone(), tab.page, None),
+            "Add evidence",
+            vec![
+                ("Method", String::new()),
+                ("Sample", String::new()),
+                ("Finding", finding),
+                ("Limitation", String::new()),
+            ],
+            format!("PDF page {}", tab.page),
+            window,
+            cx,
+        );
+    }
+
     fn reader_notes(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let t = self.theme();
         let tab = &self.reader_tabs[self.active_tab.unwrap()];
@@ -3513,6 +4436,24 @@ impl Workspace {
                     ),
             )
             .child(
+                div()
+                    .mt_2()
+                    .flex()
+                    .gap_1()
+                    .child(
+                        quiet_button("clip-passage", "Clip to project", Some("copy"), t).on_click(
+                            cx.listener(|this, _, window, cx| this.project_clip_form(window, cx)),
+                        ),
+                    )
+                    .child(
+                        quiet_button("create-evidence", "Add evidence", Some("plus"), t).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.project_evidence_form(window, cx)
+                            }),
+                        ),
+                    ),
+            )
+            .child(
                 button("reader-new-note", "Add note", Some("plus"), t, true)
                     .w_full()
                     .mt_3()
@@ -3526,6 +4467,14 @@ impl Workspace {
                     .enumerate()
                     .map(|(i, a)| {
                         let page = a.position["pageIndex"].as_u64().unwrap_or(0) as usize + 1;
+                        let id = a.id.clone();
+                        let remove = a.id.clone();
+                        let editable = matches!(a.kind, 1 | 5);
+                        let fields = vec![
+                            ("Text", a.text.clone()),
+                            ("Comment", a.comment.clone()),
+                            ("Color", a.color.clone()),
+                        ];
                         div()
                             .id(("annotation", i))
                             .mt_3()
@@ -3539,6 +4488,55 @@ impl Workspace {
                             )
                             .child(text(a.text.clone(), 13., t.ink).line_height(px(19.)).mt_1())
                             .child(text(a.comment.clone(), 12., t.muted))
+                            .when(editable, |node| {
+                                node.child(
+                                    div()
+                                        .flex()
+                                        .gap_1()
+                                        .child(
+                                            quiet_button(
+                                                ("edit-highlight", i),
+                                                "Edit",
+                                                Some("edit"),
+                                                t,
+                                            )
+                                            .on_click(
+                                                cx.listener(move |this, _, window, cx| {
+                                                    cx.stop_propagation();
+                                                    this.make_form(
+                                                        FormKind::Highlight(id.clone()),
+                                                        "Edit highlight",
+                                                        fields.clone(),
+                                                        String::new(),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }),
+                                            ),
+                                        )
+                                        .child(
+                                            quiet_button(
+                                                ("delete-highlight", i),
+                                                "Delete",
+                                                Some("trash"),
+                                                t,
+                                            )
+                                            .on_click(
+                                                cx.listener(move |this, _, window, cx| {
+                                                    cx.stop_propagation();
+                                                    this.make_form(
+                                                        FormKind::DeleteHighlight(remove.clone()),
+                                                        "Remove highlight",
+                                                        vec![],
+                                                        "Remove this highlight?".into(),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }),
+                                            ),
+                                        ),
+                                )
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| this.jump_page(page, cx)))
                     }),
             )
@@ -3550,6 +4548,7 @@ impl Workspace {
                     .enumerate()
                     .map(|(i, n)| {
                         let id = n.id.clone();
+                        let remove = n.id.clone();
                         div()
                             .id(("reader-note", i))
                             .border_1()
@@ -3566,6 +4565,20 @@ impl Workspace {
                                     t.muted,
                                 )
                                 .mt_1(),
+                            )
+                            .child(
+                                quiet_button(("delete-note", i), "Delete note", Some("trash"), t)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.make_form(
+                                            FormKind::DeleteNote(remove.clone()),
+                                            "Remove note",
+                                            vec![],
+                                            "Remove this note?".into(),
+                                            window,
+                                            cx,
+                                        );
+                                    })),
                             )
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.add_note(Some(id.clone()), window, cx)
@@ -3806,11 +4819,7 @@ impl Workspace {
             }
         }
         let max = years.values().copied().max().unwrap_or(1) as f32;
-        let count = self
-            .catalog
-            .references
-            .len()
-            .saturating_sub(self.research.merged.len());
+        let count = self.catalog.references.len();
         let mut top_authors = authors.into_iter().collect::<Vec<_>>();
         top_authors.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         let mut top_topics = topics.into_iter().collect::<Vec<_>>();
@@ -3879,6 +4888,50 @@ impl Workspace {
                     .child(stats_ranking("Top tags", top_topics, t)),
             )
     }
+    fn export_project(&mut self, id: i64, cx: &mut Context<Self>) {
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose project export folder".into()),
+        });
+        cx.spawn(async move|entity,cx|{
+            let Ok(Ok(Some(paths)))=prompt.await else{return;};
+            let Some(parent)=paths.into_iter().next() else{return;};
+            let _=entity.update(cx,|this,cx|{
+                this.launch_task("Exporting research project…",cx,move|library|{
+                    let catalog=library.snapshot().map_err(|error|error.to_string())?;
+                    let research=library.research().map_err(|error|error.to_string())?;
+                    let project=research.projects.iter().filter_map(|project|serde_json::to_value(project).ok()).find(|project|project["id"].as_i64()==Some(id)).ok_or("Project unavailable.")?;
+                    let title=project["name"].as_str().unwrap_or("Research project").to_owned();
+                    let folder=project["folder"].as_str();
+                    let content=library.project(id).map_err(|error|error.to_string())?;
+                    let attachments:BTreeSet<_>=content.clips.iter().map(|(_,clip)|clip.source.attachment.as_str()).chain(content.evidence.iter().map(|(_,row)|row.source.attachment.as_str())).collect();
+                    let sources:Vec<_>=catalog.references.iter().filter(|paper|folder.is_some_and(|folder|paper.collections.iter().any(|id|id==folder))||paper.attachments.iter().any(|file|attachments.contains(file.id.as_str()))).collect();
+                    let bibliography:String=crate::logic::call("bibliography",json!({"items":sources}))?;
+                    let citation=|source:&prometheia_library::Source|{
+                        let paper=catalog.references.iter().find(|paper|paper.attachments.iter().any(|file|file.id==source.attachment));
+                        let title=paper.map(|paper|paper.title.as_str()).unwrap_or("Source PDF").replace(['[',']'],"");
+                        let attachment=percent_encoding::utf8_percent_encode(&source.attachment,percent_encoding::NON_ALPHANUMERIC).to_string();
+                        format!("[{title} · PDF p. {}](prometheia://open?attachment={attachment}&page={})",source.page,source.page)
+                    };
+                    let mut markdown=format!("---\nbibliography: references.bib\n---\n\n# {title}\n");
+                    let mut figures=Vec::new();
+                    for (clip_id,clip) in content.clips {
+                        markdown.push_str(&format!("\n## Clip\n\n{}\n\n{}\n",clip.text,citation(&clip.source)));
+                        if !clip.image.is_empty(){figures.push(clip_id);markdown.push_str(&format!("\n![Figure](figures/clip-{clip_id}.jpg)\n"));}
+                    }
+                    if !content.evidence.is_empty(){markdown.push_str("\n## Evidence\n");}
+                    for (_,row) in content.evidence{
+                        markdown.push_str(&format!("\n- {}\n  - Method: {}\n  - Sample: {}\n  - Finding: {}\n  - Limitation: {}\n",citation(&row.source),row.method,row.sample,row.finding,row.limitation));
+                    }
+                    execute(library,ResearchAction::ExportProject{parent,project:id,title,markdown,bibliography,figures}).map_err(|error|error.to_string())?;
+                    Ok("Research project exported.".into())
+                });
+            });
+        }).detach();
+    }
+
     fn projects(&self, cx: &mut Context<Self>) -> gpui::Div {
         let t = self.theme();
         let project_rows = self
@@ -4043,10 +5096,18 @@ impl Workspace {
                                         )
                                         .mt_3(),
                                     )
+                                    .child(div().flex().gap_2().mt_3()
+                                        .child(button("project-folder","Link folder",Some("folder"),t,false).on_click(cx.listener(move|this,_,window,cx|this.make_form(FormKind::ProjectFolder(id),"Link project folder",vec![],"Choose a folder containing the project's source papers.".into(),window,cx))))
+                                        .child(button("project-export","Export project",Some("import"),t,false).on_click(cx.listener(move|this,_,_,cx|this.export_project(id,cx)))))
                                     .child(heading("Evidence", 17., t).mt_6())
                                     .children(
                                         content.as_ref().into_iter().flat_map(|p| &p.evidence).map(
-                                            |(_, e)| {
+                                            |(row_id, e)| {
+                                                let row_id=*row_id;
+                                                let attachment=e.source.attachment.clone();
+                                                let edit_attachment=attachment.clone();
+                                                let page=e.source.page as usize;
+                                                let fields=vec![("Method",e.method.clone()),("Sample",e.sample.clone()),("Finding",e.finding.clone()),("Limitation",e.limitation.clone())];
                                                 div()
                                                     .mt_3()
                                                     .border_b_1()
@@ -4061,18 +5122,27 @@ impl Workspace {
                                                         12.,
                                                         t.muted,
                                                     ))
+                                                    .child(div().flex().gap_1()
+                                                        .child(quiet_button(("evidence-open",row_id as u64),"Open source",Some("paper"),t).on_click(cx.listener(move|this,_,_,cx|this.open_pdf(Some(attachment.clone()),Some(page),cx))))
+                                                        .child(quiet_button(("evidence-edit",row_id as u64),"Edit",Some("edit"),t).on_click(cx.listener(move|this,_,window,cx|this.make_form(FormKind::ProjectEvidence(edit_attachment.clone(),page,Some((id,row_id))),"Edit evidence",fields.clone(),String::new(),window,cx))))
+                                                        .child(quiet_button(("evidence-remove",row_id as u64),"Remove",Some("trash"),t).on_click(cx.listener(move|this,_,window,cx|this.make_form(FormKind::DeleteProjectItem(id,row_id,false),"Remove evidence",vec![],"Remove this evidence row?".into(),window,cx)))))
                                             },
                                         ),
                                     )
                                     .child(heading("Clips", 17., t).mt_6())
                                     .children(content.into_iter().flat_map(|p| p.clips).map(
-                                        |(_, clip)| {
+                                        |(clip_id, clip)| {
+                                            let attachment=clip.source.attachment.clone();
+                                            let page=clip.source.page as usize;
                                             div()
                                                 .mt_3()
                                                 .bg(rgb(t.warm))
                                                 .rounded(px(8.))
                                                 .p_3()
                                                 .child(text(clip.text, 13., t.ink))
+                                                .child(div().flex().gap_1()
+                                                    .child(quiet_button(("clip-open",clip_id as u64),"Open source",Some("paper"),t).on_click(cx.listener(move|this,_,_,cx|this.open_pdf(Some(attachment.clone()),Some(page),cx))))
+                                                    .child(quiet_button(("clip-remove",clip_id as u64),"Remove",Some("trash"),t).on_click(cx.listener(move|this,_,window,cx|this.make_form(FormKind::DeleteProjectItem(id,clip_id,true),"Remove clip",vec![],"Remove this clip?".into(),window,cx)))))
                                         },
                                     ))
                             }))
@@ -4327,10 +5397,7 @@ impl Workspace {
                     .child(
                         button("duplicates", "Find duplicates", Some("paper"), t, false).on_click(
                             cx.listener(|this, _, _, cx| {
-                                this.go(View::Library, cx);
-                                this.filter = Filter::Duplicates;
-                                this.filter();
-                                cx.notify();
+                                this.open_duplicates(cx);
                             }),
                         ),
                     )
@@ -4359,16 +5426,38 @@ impl Workspace {
             .when(!form.message.is_empty(),|node|node.child(text(form.message.clone(),13.,t.muted).line_height(px(20.))))
             .children(form.fields.iter().map(|(label,input)|div().child(text(label.clone(),12.,t.muted).font_weight(FontWeight::MEDIUM))
                 .child(div().mt_1().h(px(38.)).border_1().border_color(rgb(t.line)).rounded(px(8.)).flex().items_center().px_2().child(input.clone()))))
-            .when(matches!(form.kind,FormKind::File(_,_)|FormKind::MoveFolder(_)),|node|node.child(div().flex().flex_col().gap_1()
+            .when(matches!(form.kind,FormKind::Add|FormKind::Edit(_)|FormKind::Capture),|node|node.child(button("lookup-doi","Look up DOI",Some("search"),t,false).on_click(cx.listener(|this,_,_,cx|this.lookup_form_doi(cx)))))
+            .when(matches!(form.kind,FormKind::File(_,_)|FormKind::MoveFolder(_)|FormKind::ProjectFolder(_)),|node|node.child(div().flex().flex_col().gap_1()
                 .children(self.catalog.collections.iter().enumerate().map(|(i,f)|{let id=f.id.clone();let picked=form.choice.as_ref()==Some(&id);
                     quiet_button(("destination",i),f.name.clone(),Some("folder"),t).w_full().when(picked,|node|node.bg(rgb(t.tint))).on_click(cx.listener(move|this,_,_,cx|{if let Some(form)=this.dialog.as_mut(){form.choice=Some(id.clone());}cx.notify();}))
                 }))))
+            .when(matches!(form.kind,FormKind::Import(_)),|node|match &form.kind { FormKind::Import(draft)=>node.child(self.migration_preview(draft,cx)), _=>node })
+            .when(matches!(form.kind,FormKind::MoveFolder(_)|FormKind::ProjectFolder(_)),|node|node.child(quiet_button("root-folder",if matches!(form.kind,FormKind::ProjectFolder(_)){"No linked folder"}else{"Library root"},Some("folder"),t).when(form.choice.as_deref()==Some(""),|node|node.bg(rgb(t.tint))).on_click(cx.listener(|this,_,_,cx|{if let Some(form)=this.dialog.as_mut(){form.choice=Some(String::new());}cx.notify();}))))
+            .when(matches!(form.kind,FormKind::ProjectClip(_,_,_)|FormKind::ProjectEvidence(_,_,None)),|node|node.child(heading("Project",14.,t)).children(self.research.projects.iter().enumerate().filter_map(|(index,project)|{
+                let value=serde_json::to_value(project).ok()?;
+                let id=value["id"].as_i64()?.to_string();
+                let name=value["name"].as_str()?.to_owned();
+                Some(quiet_button(("project-picker",index),name,Some("folder"),t).when(form.choice.as_ref()==Some(&id),|node|node.bg(rgb(t.tint))).on_click(cx.listener(move|this,_,_,cx|{if let Some(form)=this.dialog.as_mut(){form.choice=Some(id.clone());}cx.notify();})))
+            })))
+            .when(matches!(form.kind,FormKind::Capture),|node|node.child(div().id("capture-download").flex().items_center().gap_3().cursor_pointer().child(toggle(form.checked,t)).child(text("Download linked PDF",13.,t.ink)).on_click(cx.listener(|this,_,_,cx|{if let Some(form)=this.dialog.as_mut(){form.checked=!form.checked;}cx.notify();}))))
             .when(matches!(form.kind,FormKind::AgentAccess),|node|node.child(self.agent_form(cx)))
-            .when(matches!(form.kind,FormKind::Citation(_)),|node|node.child(div().bg(rgb(t.canvas)).rounded(px(8.)).p_3().child(text(self.catalog.references.iter().filter(|p|self.selected_ids().contains(&p.id)).map(formatted_citation).collect::<Vec<_>>().join("\n\n"),14.,t.ink).line_height(px(21.))))
+            .when(matches!(form.kind,FormKind::Citation(_)),|node|node
+                .child(div().flex().gap_2().children([("apa","APA"),("harvard1","Harvard"),("vancouver","Vancouver")].into_iter().map(|(style,label)|quiet_button(style,label,None,t).when(self.preferences.citation_style==style,|node|node.bg(rgb(t.tint))).on_click(cx.listener(move|this,_,_,cx|{this.preferences.citation_style=style.into();this.preferences.save(&this.directory);cx.notify();})))))
+                .child(div().bg(rgb(t.canvas)).rounded(px(8.)).p_3().child(text(self.citation_text(false).unwrap_or_else(|error|error),14.,t.ink).line_height(px(21.))))
                 .child(div().flex().gap_2().flex_wrap()
                     .child(button("copy-formatted","Copy citation",Some("copy"),t,true).on_click(cx.listener(|this,_,_,cx|this.copy_citation(false,cx))))
+                    .child(button("copy-inline","Copy in-text",Some("copy"),t,false).on_click(cx.listener(|this,_,_,cx|{match this.citation_text(true){Ok(text)=>{cx.write_to_clipboard(ClipboardItem::new_string(text));this.status="In-text citation copied.".into();},Err(error)=>this.status=error}cx.notify();})))
                     .child(button("copy-bibtex","Copy BibTeX",Some("copy"),t,false).on_click(cx.listener(|this,_,_,cx|this.copy_citation(true,cx))))
-                    .child(button("export-bibtex","Export BibTeX",Some("import"),t,false).on_click(cx.listener(|this,_,_,cx|this.export_bibtex(cx))))))
+                    .child(button("export-bibtex","Export BibTeX",Some("import"),t,false).on_click(cx.listener(|this,_,_,cx|this.export_bibtex(cx))))
+                    .child(button("export-csl","Export CSL JSON",Some("import"),t,false).on_click(cx.listener(|this,_,_,cx|this.export_bibliography(true,cx))))))
+            .when(matches!(form.kind,FormKind::DuplicateReview(_)),|node|if let FormKind::DuplicateReview(plan)=&form.kind{node.child(self.duplicate_view(plan,cx))}else{node})
+            .when(matches!(form.kind,FormKind::MergePair(_, _)),|node|if let FormKind::MergePair(left,right)=&form.kind{
+                node.children([left,right].into_iter().enumerate().filter_map(|(index,id)|{
+                    let paper=self.catalog.references.iter().find(|p|&p.id==id)?;
+                    let id=id.clone();
+                    Some(quiet_button(("merge-keeper",index),format!("{} · {} PDFs · {} notes",paper.title,paper.attachments.len(),paper.notes.len()),Some("check"),t).when(form.choice.as_ref()==Some(&id),|node|node.bg(rgb(t.tint))).on_click(cx.listener(move|this,_,_,cx|{if let Some(form)=this.dialog.as_mut(){form.choice=Some(id.clone());}cx.notify();})))
+                }))
+            }else{node})
             .when(matches!(form.kind,FormKind::DeleteFolder(_)),|node|node.child(text("Papers stay in the overall library. Subfolders move up one level.",13.,t.muted)))
             .when(matches!(form.kind,FormKind::DeletePapers(_)),|node|node.child(text("Delete selected references and their attachments, notes and highlights from the library?",14.,t.ink)))
             .when(matches!(form.kind,FormKind::RemovePapers(_, _)),|node|node.child(text("Remove the papers from this folder? They remain in the library.",14.,t.ink)))
@@ -4388,16 +5477,28 @@ impl Workspace {
                         });})))
                 }else{node.child(text("Proposal unavailable.",13.,t.muted))}
             }else{node});
-        let action = match form.kind {
+        let action = match &form.kind {
             FormKind::Import(_) => "Import library",
             FormKind::Bibliography(_, _) => "Import references",
             FormKind::JumpPage => "Go to page",
+            FormKind::Capture => "Save paper",
+            FormKind::DuplicateReview(plan) => {
+                if plan.groups.is_empty() {
+                    "Done"
+                } else {
+                    "Resolve all"
+                }
+            }
+            FormKind::MergePair(_, _) => "Merge",
             FormKind::AgentAccess => "Save access",
             FormKind::Cloud => "Connect",
             FormKind::CloudQuestion => "Continue",
-            FormKind::DeletePapers(_) | FormKind::DeleteFolder(_) | FormKind::DeleteProject(_) => {
-                "Delete"
-            }
+            FormKind::DeletePapers(_)
+            | FormKind::DeleteFolder(_)
+            | FormKind::DeleteProject(_)
+            | FormKind::DeleteProjectItem(_, _, _)
+            | FormKind::DeleteHighlight(_)
+            | FormKind::DeleteNote(_) => "Delete",
             FormKind::RemovePapers(_, _) => "Remove",
             FormKind::File(_, _) => "File papers",
             FormKind::MoveFolder(_) => "Move folder",
@@ -4624,10 +5725,7 @@ impl Workspace {
                 window,
                 cx,
             ),
-            "Find duplicates" => {
-                self.filter = Filter::Duplicates;
-                self.filter();
-            }
+            "Find duplicates" => self.open_duplicates(cx),
             "Missing PDFs" => {
                 self.filter = Filter::Missing;
                 self.filter();
@@ -4854,6 +5952,53 @@ fn year(p: &Reference) -> i32 {
         })
         .unwrap_or(0)
 }
+fn merge_catalog(mut catalog: Snapshot, aliases: &BTreeMap<String, String>) -> Snapshot {
+    if aliases.is_empty() {
+        return catalog;
+    }
+    let (mut keepers, copies): (Vec<_>, Vec<_>) = std::mem::take(&mut catalog.references)
+        .into_iter()
+        .partition(|paper| !aliases.contains_key(&paper.id));
+    let indices: BTreeMap<_, _> = keepers
+        .iter()
+        .enumerate()
+        .map(|(index, paper)| (paper.id.clone(), index))
+        .collect();
+    for mut alias in copies {
+        let Some(index) = aliases
+            .get(&alias.id)
+            .and_then(|keeper| indices.get(keeper))
+        else {
+            continue;
+        };
+        let keeper = &mut keepers[*index];
+        keeper.attachments.append(&mut alias.attachments);
+        keeper.notes.append(&mut alias.notes);
+        keeper.annotations.append(&mut alias.annotations);
+        for collection in alias.collections {
+            if !keeper.collections.contains(&collection) {
+                keeper.collections.push(collection);
+            }
+        }
+        for tag in alias.tags {
+            if !keeper.tags.contains(&tag) {
+                keeper.tags.push(tag);
+            }
+        }
+        for (key, value) in alias.fields {
+            keeper.fields.entry(key).or_insert(value);
+        }
+        if keeper.authors.is_empty() {
+            keeper.authors = alias.authors;
+        }
+        if keeper.creators.is_empty() {
+            keeper.creators = alias.creators;
+        }
+        keeper.starred |= alias.starred;
+    }
+    catalog.references = keepers;
+    catalog
+}
 fn has_pdf(p: &Reference) -> bool {
     p.attachments.iter().any(|a| a.available)
 }
@@ -4863,80 +6008,6 @@ fn sort_indicator(sort: Sort, column: u8) -> &'static str {
         (0, Sort::TitleDescending) | (1, Sort::YearDescending) | (2, Sort::FileDescending) => " ↓",
         _ => "",
     }
-}
-fn formatted_citation(p: &Reference) -> String {
-    let authors = if p.authors.is_empty() {
-        "Unknown author".into()
-    } else {
-        p.authors.join(", ")
-    };
-    let date = if year(p) == 0 {
-        "n.d.".into()
-    } else {
-        year(p).to_string()
-    };
-    let journal = p
-        .fields
-        .get("publicationTitle")
-        .cloned()
-        .unwrap_or_default();
-    let doi = p
-        .fields
-        .get("DOI")
-        .map(|d| format!(" https://doi.org/{d}"))
-        .unwrap_or_default();
-    format!("{authors} ({date}). {}. {journal}.{doi}", p.title)
-}
-fn bibtex_entry(p: &Reference) -> String {
-    let key = format!(
-        "{}{}{}",
-        p.authors
-            .first()
-            .and_then(|a| a.split_whitespace().last())
-            .unwrap_or("paper")
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .collect::<String>(),
-        year(p),
-        p.title
-            .split_whitespace()
-            .next()
-            .unwrap_or("ref")
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .collect::<String>()
-    );
-    let escape = |s: &str| {
-        s.replace('\\', "\\textbackslash{}")
-            .replace('{', "\\{")
-            .replace('}', "\\}")
-    };
-    let mut fields = vec![
-        ("title", p.title.clone()),
-        ("author", p.authors.join(" and ")),
-        ("year", year(p).to_string()),
-    ];
-    for (key, field) in [
-        ("journal", "publicationTitle"),
-        ("doi", "DOI"),
-        ("url", "url"),
-        ("volume", "volume"),
-        ("number", "issue"),
-        ("pages", "pages"),
-    ] {
-        if let Some(value) = p.fields.get(field) {
-            fields.push((key, value.clone()));
-        }
-    }
-    format!(
-        "@article{{{key},\n{}\n}}",
-        fields
-            .into_iter()
-            .filter(|(_, v)| !v.is_empty())
-            .map(|(k, v)| format!("  {k} = {{{}}}", escape(&v)))
-            .collect::<Vec<_>>()
-            .join(",\n")
-    )
 }
 fn stats_ranking(title: &str, rows: Vec<(String, usize)>, t: Theme) -> gpui::Div {
     let max = rows.first().map(|r| r.1).unwrap_or(1) as f32;
