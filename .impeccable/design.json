@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-18T13:28:50.585343+00:00",
+  "generatedAt": "2026-12-18T13:30:56.593613+00:00",
   "title": "Design System: Prometheia",
   "extensions": {
     "colorMeta": {
@@ -447,7 +447,7 @@
       "refersTo": "reference-row-selected",
       "description": "Title and publication metadata lead a selected reference.",
       "html": "<button class=\"ds-paper\"><span class=\"ds-file\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6\"/></svg></span><span class=\"ds-paper-text\"><strong>Camera calibration under changing viewpoints</strong><small>Martin et al. · Optical Systems Research · 2026</small></span><span class=\"ds-format\">PDF</span></button>",
-      "css": ".ds-paper{font-family:\"DM Sans\",system-ui,sans-serif;display:grid;grid-template-columns:39px minmax(0,1fr) auto;align-items:center;width:100%;min-height:58px;padding:6px 10px;background:#eaf0ff;border:1px solid #dce5ff;border-radius:9px;color:#141622;text-align:left;cursor:pointer}.ds-file{display:grid;place-items:center;width:29px;height:34px;border-radius:8px;color:#1d38b4}.ds-paper-text{min-width:0;padding-right:8px}.ds-paper-text strong,.ds-paper-text small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ds-paper-text strong{font-size:.9rem;font-weight:610;line-height:1.4}.ds-paper-text small{font-size:.76rem;color:#555d70}.ds-format{padding:3px 5px;color:#555d70;font-size:.72rem;font-weight:550}.ds-paper:hover{background:#f7f8fb}.ds-paper:focus-visible{outline:2px solid #2448df;outline-offset:3px}.ds-paper:active{background:#dde6ff}"
+      "css": ".ds-paper{font-family:\"DM Sans\",system-ui,sans-serif;display:grid;grid-template-columns:39px minmax(0,1fr) auto;align-items:center;width:100%;min-height:58px;padding:6px 10px;background:#eaf0ff;border:1px solid transparent;border-radius:9px;color:#141622;text-align:left;cursor:pointer}.ds-file{display:grid;place-items:center;width:29px;height:34px;border-radius:8px;color:#1d38b4}.ds-paper-text{min-width:0;padding-right:8px}.ds-paper-text strong,.ds-paper-text small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ds-paper-text strong{font-size:.9rem;font-weight:610;line-height:1.4}.ds-paper-text small{font-size:.76rem;color:#555d70}.ds-format{padding:3px 5px;color:#555d70;font-size:.72rem;font-weight:550}.ds-paper:hover{background:#f7f8fb}.ds-paper:focus-visible{outline:2px solid #2448df;outline-offset:3px}.ds-paper:active{background:#dde6ff}"
     },
     {
       "name": "Continue reading",

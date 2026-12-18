@@ -982,6 +982,11 @@ def check_library_pdf_preview(browser, url):
     page.goto(url)
     rows = page.locator(".paper-row")
     expect(rows).to_have_count(3)
+    selected = page.locator(".paper-row.selected")
+    assert selected.evaluate("row => getComputedStyle(row, '::after').display === 'none'")
+    assert selected.evaluate("row => getComputedStyle(row).borderTopColor === 'rgba(0, 0, 0, 0)'")
+    rows.nth(1).click()
+    assert rows.nth(0).evaluate("row => getComputedStyle(row, '::after').display === 'none'")
     # Browse two rows before the debounce expires.
     page.evaluate("""() => {
         document.querySelector('.paper-row[data-value="alternate"]').click();
@@ -991,7 +996,7 @@ def check_library_pdf_preview(browser, url):
     assert page.evaluate("window.previewLoads") == ["pdf"]
     missing = page.locator('.paper-row[data-value="missing"]')
     missing.click()
-    preview = page.get_by_role("button", name="Open PDF page 1")
+    preview = page.get_by_role("button", name="Read paper")
     expect(preview).to_have_count(0)
     page.evaluate("window.finishPreviewSource()")
     expect(previous := page.locator('.paper-row[data-value="ref"]')).to_be_visible()
@@ -1011,8 +1016,9 @@ def check_library_pdf_preview(browser, url):
     rendered = page.locator('.pdf-page[data-painted="true"]')
     expect(rendered).to_have_attribute("data-page", "2")
     page.get_by_role("button", name="Library", exact=True).click()
+    expect(preview).to_have_count(1)
     preview.click()
-    expect(rendered).to_have_attribute("data-page", "1")
+    expect(rendered).to_have_attribute("data-page", "2")
     assert page.evaluate("window.pdfLoads") == ["pdf"]
     page.close()
 

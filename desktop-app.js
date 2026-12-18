@@ -295,6 +295,7 @@ function inspector(item) {
   if (!item) return `${panel}<div class="panel-top"><span>Reference details</span></div>${quiet('Select a reference to see its details.')}</aside>`;
   const available = readable(item);
   const file = preferredPdf(item, available);
+  const resumePage = file && (state.tabs.find(tab => tab.file.id === file.id)?.page ?? readingPosition(file.id).page);
   const title = escape(item.title);
   const byId = new Map(state.library.collections.map(folder => [folder.id, folder]));
   const folders = item.collections.map(id => ({ id, path: folderPath(id, byId) })).filter(row => row.path.length);
@@ -304,15 +305,17 @@ function inspector(item) {
       'aria-label="Close reference details" title="Close reference details"')}</div></div>
     <p class="detail-author">${escape(authors(item))}</p>
     ${item.fields.DOI?.trim() ? '<div class="publication-notices" data-publication-notices aria-live="polite"></div>' : ''}
-    <div class="detail-actions">${file ? button('open-file', 'Read paper', 'paper', 'primary', value(file.id)) : ''}
-      ${button('cite', 'Cite', 'cite', file ? 'secondary' : 'primary')}
-      <div class="detail-utilities">${button('edit', 'Edit', 'edit', 'quiet-action')}
-      ${button('related-papers', 'Related', 'graph', 'quiet-action', 'aria-label="Related papers"')}</div></div>
     ${file ? `<button type="button" class="inspector-preview" data-pdf-preview data-desktop="open-file"
-      ${value(file.id)} data-page="1" aria-label="Open PDF page 1">
+      ${value(file.id)} aria-label="Read paper">
       <span class="inspector-preview-image" aria-hidden="true">${icon('paper', 21)}</span>
-      <span class="inspector-preview-label"><strong>First page</strong><small>Open page 1 ${icon('arrow', 14)}</small></span>
+      <span class="inspector-preview-label"><strong>Read paper</strong><small>${resumePage > 1 ? `Resume on page ${resumePage}` : 'Open PDF'}</small></span>
+      ${icon('arrow', 16)}
     </button>` : ''}
+    <div class="detail-actions">
+      ${button('cite', 'Cite', 'cite', file ? 'quiet-action' : 'primary')}
+      ${button('edit', 'Edit', 'edit', 'quiet-action')}
+      ${button('related-papers', 'Related', 'graph', 'quiet-action', 'aria-label="Related papers"')}
+    </div>
     <div class="detail-section"><div class="section-actions"><h3>Publication</h3><span data-github-reference="${escape(item.id)}" hidden></span></div><dl>${[
       ['Journal', journal(item)], ['Date', publicationDate(item)], ['DOI', item.fields.DOI],
       ['PDFs', item.attachments.length ? `${available.length} of ${item.attachments.length} available` : 'None attached'],
