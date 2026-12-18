@@ -245,7 +245,7 @@ Keep titles and metadata distinct. The Library page heading is visually hidden u
 - Primary navigation stays fixed. Folders and saved searches scroll independently with 12px folder indentation. Settings stays at the bottom. The sticky 66px top bar contains search, Import and Add. Library and inspector scroll independently; their scrollbars appear during scrolling.
 - At 940px the desktop navigation becomes a compact view and folder selector, and the inspector becomes a closable drawer. At 680px the layout uses one column. At 520px research map controls tighten.
 - Reader: PDF central, sticky toolbar, horizontally scrolling tabs, grouped page and zoom controls, optional annotation panel. The page stage uses `--reading-stage`.
-- Research map: 360px–790px viewport (64dvh preferred); separate scrolling details and group navigator at 1050px and wider. Large maps use one bounded canvas and paginated lists.
+- Research map: 360px–790px viewport (64dvh preferred); full-width graph with an optional selection card and on-demand group or paper browser. Large maps use one bounded canvas and paginated lists.
 - Reuse the established 4px, 7px, 8px, 12px, 16px, 22px and 30px spacing values.
 
 ## Elevation & Depth
@@ -275,7 +275,7 @@ Use 7px for labels and segmented buttons, 8–10px for controls, rows and tabs, 
 - **Reader:** active 9px tabs use surface and accent line, with separate close buttons. 32px page and zoom controls use tabular numbers. Notes and highlights sit in the optional annotation panel. Annotation entries use warm color, 9px radius and 9px padding. Citation actions expose provenance and exact PDF page links.
 - **Dialogs and settings:** 21px corners, 22px content padding, surface and thin border. Keep import decisions and primary confirmation in view; scroll long content inside. Agent permissions use labeled 42×24px switches (18px thumb), neutral when off and accent when on; include disabled and forced-color states. Show shared collections and client configuration together.
 - **Feedback:** danger and positive palettes pair readable status text with recovery actions. Sync and citation status carry provenance.
-- **Research map and statistics:** show all in-scope groups initially. Node size represents paper count; connections represent shared example papers. Selection emphasizes neighbors and reveals examples and View papers. Dense maps use a viewport-sized canvas, cached overview, search and paginated lists. Stats use cobalt bars, tabular counts, clickable groups and consistent folder scope.
+- **Research map and statistics:** show all in-scope groups initially. Node size represents paper count; connections represent shared example papers. Selection emphasizes neighbors and reveals a compact card with View papers and expandable connections. Papers mode shows directed local DOI matches from indexed PDFs and links to the source page. Dense maps use a viewport-sized canvas, cached overview, search and paginated lists. Stats use cobalt bars, tabular counts, clickable groups and consistent folder scope.
 
 ## Do's and Don'ts
 

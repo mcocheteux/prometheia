@@ -37,6 +37,7 @@ export const reportSourceLinkOpened = (attachment, page) => invoke('report_sourc
 export const relatedPapers = (seedId, connection) => invoke('related_papers', { seedId, connection });
 export const citingWorks = input => invoke('citing_works', { input });
 export const openOpenAlexWork = id => invoke('open_openalex_work', { id });
+export const citationMap = (collection, enrich = false) => invoke('citation_map', { collection, enrich });
 export const researchGroups = (kind, query, collection, showAll = false) =>
   invoke('research_groups', { kind, query, collection, showAll });
 export const researchGroupPapers = ({ kind, key, collection }) => invoke('research_group_papers', { kind, key, collection });

@@ -1,11 +1,131 @@
 use crate::doi::{doi_payload, encoded, identifier, resolver_url};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+use prometheia_library::CitationMap;
 
 const API: &str = "https://api.openalex.org";
 const WORK: &str = "https://openalex.org/";
 const RESULT_LIMIT: usize = 12;
+
+
+const CACHE_EXPIRY_SECONDS: u64 = 30 * 24 * 60 * 60;
+static CITATION_CACHE_WRITE: Mutex<()> = Mutex::new(());
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct CachedWork {
+    checked: u64,
+    id: Option<String>,
+    references: Vec<String>,
+}
+
+type CitationCache = BTreeMap<String, CachedWork>;
+
+#[derive(Serialize)]
+pub struct EnrichedCitationMap {
+    #[serde(flatten)]
+    local: CitationMap,
+    openalex_edges: Vec<OpenAlexEdge>,
+    openalex_checked: usize,
+    openalex_eligible: usize,
+    openalex_message: Option<String>,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+struct OpenAlexEdge {
+    from: String,
+    to: String,
+    work_id: String,
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+fn load_cache(path: &Path) -> CitationCache {
+    std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+fn save_cache(path: &Path, cache: &CitationCache) -> Result<(), String> {
+    let mut staged = tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing cache directory")?)
+        .map_err(|e| e.to_string())?;
+    serde_json::to_writer(&mut staged, cache).map_err(|e| e.to_string())?;
+    staged.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn citation_records(payload: &Value, requested: &[String], checked: u64) -> Result<CitationCache, String> {
+    let records = payload["results"].as_array().ok_or("OpenAlex returned incomplete citation metadata.")?;
+    let mut cache = CitationCache::new();
+    for record in records {
+        let Some(doi) = record["doi"].as_str().and_then(|value| identifier(value).ok()) else { continue };
+        if !requested.contains(&doi) { continue; }
+        let Some(id) = record["id"].as_str().and_then(work_id) else { continue };
+        let Some(references) = record["referenced_works"].as_array() else { return Err("OpenAlex returned an incomplete reference list.".into()) };
+        let references = references.iter().filter_map(|value| value.as_str().and_then(work_id).map(str::to_owned)).collect();
+        cache.insert(doi, CachedWork { checked, id: Some(id.to_owned()), references });
+    }
+    for doi in requested {
+        cache.entry(doi.clone()).or_insert_with(|| CachedWork { checked, id: None, references: Vec::new() });
+    }
+    Ok(cache)
+}
+
+fn citation_edges(map: &CitationMap, cache: &CitationCache) -> Vec<OpenAlexEdge> {
+    let matched: Vec<_> = map.papers.iter().filter_map(|paper| {
+        let work = cache.get(&identifier(paper.doi.as_deref()?).ok()?)?;
+        Some((paper.id.as_str(), work.id.as_deref()?, &work.references))
+    }).collect();
+    let mut by_work = BTreeMap::<&str, Vec<&str>>::new();
+    for (paper, work, _) in &matched { by_work.entry(*work).or_default().push(*paper); }
+    let mut edges = BTreeSet::new();
+    for (from, work, references) in matched {
+        for target in references {
+            if target == work { continue; }
+            for to in by_work.get(target.as_str()).into_iter().flatten() {
+                edges.insert(OpenAlexEdge { from: from.into(), to: (*to).into(), work_id: work.into() });
+            }
+        }
+    }
+    edges.into_iter().collect()
+}
+
+pub fn enrich_citation_map(local: CitationMap, directory: &Path, enrich: bool) -> EnrichedCitationMap {
+    let path = directory.join("openalex-citation-cache.json");
+    let dois: BTreeSet<_> = local.papers.iter().filter_map(|paper| identifier(paper.doi.as_deref()?).ok())
+        .filter(|doi| doi.len() <= 128 && !doi.contains([',', '|', '"', '+', '!'])).collect();
+    let mut cache = load_cache(&path);
+    let mut message = None;
+    if enrich {
+        if let Ok(_writer) = CITATION_CACHE_WRITE.try_lock() {
+            cache = load_cache(&path);
+            let checked = now();
+            let pending: Vec<_> = dois.iter().filter(|doi| cache.get(*doi).is_none_or(|work| checked.saturating_sub(work.checked) >= CACHE_EXPIRY_SECONDS)).cloned().collect();
+            for group in pending.chunks(40) {
+                let filters = group.iter().map(|doi| format!("https://doi.org/{doi}")).collect::<Vec<_>>().join("|");
+                let url = format!("{API}/works?filter={}&per_page={}&select=id,doi,referenced_works", encoded(&format!("doi:{filters}")), group.len());
+                let result = doi_payload(&url, "OpenAlex").and_then(|payload| {
+                    citation_records(&payload.ok_or("OpenAlex returned no results page.")?, group, checked)
+                });
+                match result {
+                    Ok(records) => {
+                        cache.extend(records);
+                        if let Err(error) = save_cache(&path, &cache) { message = Some(format!("Could not save citation cache: {error}")); break; }
+                    }
+                    Err(error) => { message = Some(error); break; }
+                }
+            }
+        } else {
+            message = Some("An OpenAlex citation lookup is already running.".into());
+        }
+    }
+    let openalex_checked = dois.iter().filter(|doi| cache.contains_key(*doi)).count();
+    let openalex_edges = citation_edges(&local, &cache);
+    EnrichedCitationMap { local, openalex_edges, openalex_checked, openalex_eligible: dois.len(), openalex_message: message }
+}
 
 pub fn citation_count(doi: &str) -> Result<Option<u32>, String> {
     let resolver = resolver_url(doi)?;
@@ -186,6 +306,33 @@ fn text(value: &Value, limit: usize) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn citation_cache_matches_scoped_ids_persists_and_ignores_external_references() {
+        let local = CitationMap {
+            papers: [("a", "10.1234/a"), ("b", "10.1234/b"), ("missing", "10.1234/missing")]
+                .into_iter().map(|(id, doi)| prometheia_library::CitationMapPaper {
+                    id: id.into(), title: id.into(), authors: vec![], doi: Some(doi.into()),
+                }).collect(),
+            edges: vec![], indexed_papers: 0,
+        };
+        let requested: Vec<_> = local.papers.iter().filter_map(|paper| paper.doi.clone()).collect();
+        let cache = citation_records(&json!({"results": [
+            {"id":"https://openalex.org/W1","doi":"https://doi.org/10.1234/A", "referenced_works":["https://openalex.org/W2", "https://openalex.org/W2", "https://openalex.org/W1", "https://openalex.org/W7"]},
+            {"id":"https://openalex.org/W2","doi":"https://doi.org/10.1234/b", "referenced_works":[]},
+            {"id":"https://openalex.org/W7","doi":"https://doi.org/10.1234/outside", "referenced_works":[]}
+        ]}), &requested, now()).unwrap();
+        assert_eq!(cache.len(), 3);
+        assert!(cache["10.1234/missing"].id.is_none());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("openalex-citation-cache.json");
+        save_cache(&path, &cache).unwrap();
+        let restored = load_cache(&path);
+        assert_eq!(citation_edges(&local, &restored), vec![OpenAlexEdge { from: "a".into(), to: "b".into(), work_id: "W1".into() }]);
+        let graph = enrich_citation_map(local, dir.path(), false);
+        assert_eq!(graph.openalex_checked, 3);
+        assert_eq!(graph.openalex_edges.len(), 1);
+    }
 
     #[test]
     fn citation_count_requires_a_numeric_value_and_normalizes_the_doi() {

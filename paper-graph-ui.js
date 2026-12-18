@@ -149,7 +149,7 @@ export function groupMapPositions(count, links) {
 }
 
 export function networkMap({ seed, neighbors, connected, label, detailsLabel, initialDetails, seedGlyph,
-  active = 0, links = [], dense = false, companion = '', canvas = false }) {
+  active = 0, links = [], dense = false, companion = '', canvas = false, directed = false }) {
   const groupMap = !seed;
   const positions = groupMap && !canvas ? groupMapPositions(neighbors.length, links) : [];
   const memberNodes = (canvas ? [] : neighbors).map((paper, index) => {
@@ -163,13 +163,14 @@ export function networkMap({ seed, neighbors, connected, label, detailsLabel, in
     ? `<line class="${active === index + 1 ? 'map-edge-active' : ''}" data-map-edge="${index + 1}" x1="50%" y1="47%" x2="${x}%" y2="${y}%"/>` : '').join('');
   const activeNeighbors = new Set((canvas ? [] : links).flatMap(([from, to]) => active === from ? [to] : active === to ? [from] : []));
   const crossLinks = (canvas ? [] : links).map(([from, to, weight]) => `<line class="map-cross-link${active === from || active === to ? ' map-edge-active' : ''}" data-map-from="${from}" data-map-to="${to}"
-    style="--map-edge-weight:${weight || 1}" x1="${nodes[from].x}%" y1="${nodes[from].y}%" x2="${nodes[to].x}%" y2="${nodes[to].y}%"/>`).join('');
+    style="--map-edge-weight:${weight || 1}"${directed ? ' marker-end="url(#map-citation-arrow)"' : ''} x1="${nodes[from].x}%" y1="${nodes[from].y}%" x2="${nodes[to].x}%" y2="${nodes[to].y}%"/>`).join('');
   return `<div class="paper-map">
+    ${groupMap ? '<div class="paper-map-stage">' : ''}
     <div class="paper-map-viewport${dense ? ' map-dense' : ''}${groupMap ? ' map-groups' : ''}${canvas ? ' map-canvas-viewport' : ''}${active >= (groupMap ? 0 : 1) ? ' map-has-selection' : ''}" tabindex="0" role="region" aria-label="${escape(label)}"
       aria-keyshortcuts="+ - 0">
       <div class="paper-map-plane">
         ${canvas ? '<canvas class="map-canvas" aria-hidden="true"></canvas>' :
-        `<svg class="paper-map-edges" aria-hidden="true">${crossLinks}${lines}</svg>
+        `<svg class="paper-map-edges" aria-hidden="true">${directed ? '<defs><marker id="map-citation-arrow" markerUnits="userSpaceOnUse" markerWidth="7" markerHeight="7" refX="19" refY="3" orient="auto" viewBox="0 0 7 6"><path d="M0 0 L7 3 L0 6 Z" fill="var(--graph-line)"/></marker></defs>' : ''}${crossLinks}${lines}</svg>
         ${nodes.map(({ paper, x, y, anchor }, index) => `<button type="button" class="paper-map-node${paper.landmark ? ' map-landmark' : ''}${activeNeighbors.has(index) ? ' map-neighbor' : ''}"
           data-map-node="${index}"${anchor ? ' data-map-anchor' : ''} style="left:${x}%;top:${y}%"
           aria-pressed="${index === active}" aria-label="${escape(paper.title)}" title="${escape(paper.title)}">
@@ -186,12 +187,14 @@ export function networkMap({ seed, neighbors, connected, label, detailsLabel, in
         title="Zoom in">${icon('plus', 16)}</button>
       <button type="button" class="secondary small-button" data-map-zoom="fit" aria-label="Fit map">Fit</button>
     </div>
+    ${groupMap ? `</div><div class="paper-map-side">
+      <section class="paper-map-details map-selection-panel" aria-label="${escape(detailsLabel)}" aria-live="polite"${active < 0 ? ' hidden' : ''}>
+        ${initialDetails}
+      </section>
+      ${companion}
+    </div>` : ''}
   </div>
-  ${companion ? `<div class="paper-map-side${canvas ? ' dense-map-side' : ''}">` : ''}
-  <section class="paper-map-details" aria-label="${escape(detailsLabel)}" aria-live="polite">
-    ${initialDetails}
-  </section>
-  ${companion ? companion + '</div>' : ''}`;
+  ${groupMap ? '' : `<section class="paper-map-details" aria-label="${escape(detailsLabel)}" aria-live="polite">${initialDetails}</section>`}`;
 }
 
 function movePaperNodes(plane) {
@@ -349,6 +352,7 @@ export function mountNetworkMap(form, renderDetails, { revealDetails = true, whe
       edge.classList.add('map-edge-active');
     }
     details.innerHTML = renderDetails(index);
+    if (groupMap) details.hidden = false;
     for (const trigger of form.querySelectorAll('[data-map-select]')) {
       const selected = Number(trigger.dataset.mapSelect) === index;
       trigger.setAttribute('aria-pressed', selected);
@@ -377,6 +381,7 @@ export function mountNetworkMap(form, renderDetails, { revealDetails = true, whe
     for (const peer of plane.querySelectorAll('.map-neighbor')) peer.classList.remove('map-neighbor');
     for (const trigger of form.querySelectorAll('[data-map-select]')) trigger.setAttribute('aria-pressed', 'false');
     details.innerHTML = renderDetails(-1);
+    details.hidden = true;
   }
 
   function setZoom(next, anchorX = viewport.clientWidth / 2, anchorY = viewport.clientHeight / 2) {
@@ -433,11 +438,18 @@ export function mountNetworkMap(form, renderDetails, { revealDetails = true, whe
   });
   const side = form.querySelector('.paper-map-side');
   side?.addEventListener('click', event => {
+    if (event.target.closest('[data-map-clear]')) {
+      clearSelection();
+      viewport.focus({ preventScroll: true });
+      return;
+    }
     const trigger = event.target.closest('[data-map-select]');
     if (!trigger || !form.contains(trigger)) return;
     const node = plane.querySelector(`[data-map-node="${trigger.dataset.mapSelect}"]`);
     select(node, true);
-    if (trigger.closest('.paper-map-details')) node?.focus({ preventScroll: true });
+    const browser = trigger.closest('.map-group-browser');
+    if (browser) browser.open = false;
+    node?.focus({ preventScroll: true });
   });
   controls.addEventListener('click', event => {
     const control = event.target.closest('[data-map-zoom]');

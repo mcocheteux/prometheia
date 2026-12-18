@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-18T10:15:29.444527+00:00",
+  "generatedAt": "2026-12-18T10:54:50.350399+00:00",
   "title": "Design System: Prometheia",
   "extensions": {
     "colorMeta": {
@@ -497,7 +497,7 @@
       "DM Sans throughout the workspace; DM Serif Text on the Continue reading title.",
       "Thin dividers, tonal surfaces, compact controls, and one prominent action per task.",
       "Document-first reading, quiet metadata, and direct access to sources and annotations.",
-      "Theme-aware selection and research maps with bounded rendering, meaningful connections, and readable labels."
+      "Theme-aware selection and full-width research maps with bounded rendering, optional selection cards and paper or group browsers, meaningful connections, and readable labels."
     ],
     "rules": [],
     "dos": [

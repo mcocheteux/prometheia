@@ -731,6 +731,20 @@ fn open_openalex_work(id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn citation_map(
+    directory: State<'_, DataDirectory>,
+    collection: Option<String>,
+    enrich: Option<bool>,
+) -> Result<openalex::EnrichedCitationMap, String> {
+    let directory = directory.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = directory.open()?;
+        let local = library.citation_map(collection.as_deref()).map_err(|error| error.to_string())?;
+        Ok(openalex::enrich_citation_map(local, &directory.path, enrich.unwrap_or(false)))
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 async fn research_groups(
     directory: State<'_, DataDirectory>,
     kind: String,
@@ -930,6 +944,7 @@ fn main() {
             related_papers,
             citing_works,
             open_openalex_work,
+            citation_map,
             research_groups,
             research_group_papers,
             research_clipboard::copy_research_content,
