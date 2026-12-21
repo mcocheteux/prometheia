@@ -6569,6 +6569,8 @@ impl Workspace {
                     let active_node = active == Some(i);
                     let radius = if active_node {
                         map_radius(node, nodes.len(), bounds, zoom).max(6.)
+                    } else if !adjacency[i].is_empty() {
+                        map_radius(node, nodes.len(), bounds, zoom).max(2.)
                     } else {
                         map_radius(node, nodes.len(), bounds, zoom)
                     };
@@ -6807,9 +6809,10 @@ impl Workspace {
             )
             .when(!self.map.nodes.is_empty() && self.map.kind != "Related", |node| {
                 node.child(text(
-                    format!("{} linked · {} connected clusters · {} unlinked",
-                        self.map.linked_nodes, self.map.clusters,
-                        self.map.nodes.len().saturating_sub(self.map.linked_nodes)),
+                    format!("{} linked · {} connected {} · {} unlinked",
+                        grouped_count(self.map.linked_nodes), grouped_count(self.map.clusters),
+                        if self.map.clusters == 1 { "cluster" } else { "clusters" },
+                        grouped_count(self.map.nodes.len().saturating_sub(self.map.linked_nodes))),
                     12., t.muted,
                 ))
             })
@@ -7388,7 +7391,7 @@ impl Workspace {
                                 .justify_between()
                                 .gap_3()
                                 .child(text(label, 13., t.ink).min_w_0().truncate())
-                                .child(text(count.to_string(), 12., t.muted)),
+                                .child(text(grouped_count(count as usize), 12., t.muted)),
                         )
                         .child(
                             div()
@@ -7466,15 +7469,15 @@ impl Workspace {
             .child(
                 div().flex().gap_5().children(
                     [
-                        ("References", total.to_string(), "In selected scope".to_owned()),
+                        ("References", grouped_count(total), "In selected scope".to_owned()),
                         (
                             "Authors",
-                            if self.stats.is_none() { "…".into() } else { authors.len().to_string() },
+                            if self.stats.is_none() { "…".into() } else { grouped_count(authors.len()) },
                             "Distinct author names".into(),
                         ),
                         ("PDF coverage",
-                            if total == 0 { "—".into() } else { format!("{:.0}%", pdf as f32 / total as f32 * 100.) },
-                            format!("{pdf} available · {} missing", total.saturating_sub(pdf))),
+                            if total == 0 { "—".into() } else { format!("{:.1}%", pdf as f32 / total as f32 * 100.) },
+                            format!("{} available · {} missing", grouped_count(pdf), grouped_count(total.saturating_sub(pdf)))),
                     ]
                     .into_iter()
                     .map(|(label, count, detail)| {
@@ -7495,7 +7498,7 @@ impl Workspace {
             .child(
                 div()
                     .child(heading("Publications by decade", 17., t))
-                    .child(text(format!("{} dated · {unknown} without a publication year", total.saturating_sub(unknown)), 12., t.muted).mt_1())
+                    .child(text(format!("{} dated · {} without a publication year", grouped_count(total.saturating_sub(unknown)), grouped_count(unknown)), 12., t.muted).mt_1())
                     .when(decades.is_empty(), |node| {
                         node.child(text("No publication years recorded.", 13., t.muted).mt_3())
                     })
@@ -7505,7 +7508,7 @@ impl Workspace {
                                 .child(text(format!("{decade}s"), 13., t.muted).w(px(52.)))
                                 .child(div().flex_1().h(px(12.)).rounded(px(3.)).bg(rgb(t.inset))
                                     .child(div().h_full().w(gpui::relative(n as f32 / max)).rounded(px(3.)).bg(rgb(t.accent))))
-                                .child(text(n.to_string(), 13., t.ink).w(px(48.)).text_right())
+                                .child(text(grouped_count(n), 13., t.ink).w(px(58.)).text_right())
                         })
                     )),
             )
@@ -9262,6 +9265,17 @@ fn prepare_map(map: &mut MapData) {
     map.visible_edges = map.edges.len();
     map.neighbors = Arc::new(adjacency);
     map.visible = Arc::new(vec![true; n]);
+}
+fn grouped_count(count: usize) -> String {
+    let digits = count.to_string();
+    let mut formatted = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            formatted.push(',');
+        }
+        formatted.push(digit);
+    }
+    formatted
 }
 fn map_radius(node: &MapNode, count: usize, bounds: Bounds<Pixels>, zoom: f32) -> f32 {
     let density = (f32::from(bounds.size.width) * f32::from(bounds.size.height) * 0.60
