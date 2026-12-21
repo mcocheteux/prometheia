@@ -1,0 +1,159 @@
+{
+  "date": "2026-12-18",
+  "host": "Intel Core i7-14650HX, Linux x86_64, 15 GiB RAM",
+  "display": "Xvfb 1360x900, software rendering, no network",
+  "baseline": "Prometheia Tauri 0.6.0+local.pr24 (bd90f95562449f65b0c18117025af189c44bfe95)",
+  "fixture": {
+    "references": 10000,
+    "attached_pdfs": 20,
+    "sha256_sqlite": "c1f1e7175f11b859c99790c5eaf6ba45dbf38de6dc88107147c7ba9ff62b71e8"
+  },
+  "build_sha256": {
+    "GPUI": "bab86eb07f2aaa431571cc5ea037794b443876d01ef5aa50aa2ec0aafc5742ce",
+    "Tauri": "2a604d41df5e00d3e9ce8039c6d45b80ce62c005cb3fb2ee038bd5e057165b68"
+  },
+  "trials_per_application": 5,
+  "searches_per_trial": 4,
+  "median": {
+    "GPUI": {
+      "startup_ms": 660.7,
+      "search_ms": 52.2,
+      "pdf_ms": 261.2,
+      "library_pss_mib": 159.5,
+      "reader_pss_mib": 190.48
+    },
+    "Tauri": {
+      "startup_ms": 660.4,
+      "search_ms": 214.7,
+      "pdf_ms": 193.0,
+      "library_pss_mib": 262.5,
+      "reader_pss_mib": 300.49
+    }
+  },
+  "samples": {
+    "GPUI": [
+      {
+        "startup_ms": 690.4,
+        "search_ms": [
+          57.8,
+          56.1,
+          52.3,
+          64.1
+        ],
+        "pdf_ms": 282.7,
+        "library_pss_mib": 164.41,
+        "reader_pss_mib": 195.38
+      },
+      {
+        "startup_ms": 713.3,
+        "search_ms": [
+          49.7,
+          51.5,
+          52.2,
+          53.4
+        ],
+        "pdf_ms": 242.0,
+        "library_pss_mib": 158.9,
+        "reader_pss_mib": 189.88
+      },
+      {
+        "startup_ms": 640.0,
+        "search_ms": [
+          52.1,
+          51.3,
+          48.5,
+          55.7
+        ],
+        "pdf_ms": 307.1,
+        "library_pss_mib": 164.34,
+        "reader_pss_mib": 195.27
+      },
+      {
+        "startup_ms": 660.7,
+        "search_ms": [
+          52.2,
+          52.0,
+          49.9,
+          54.9
+        ],
+        "pdf_ms": 261.2,
+        "library_pss_mib": 159.5,
+        "reader_pss_mib": 185.54
+      },
+      {
+        "startup_ms": 646.1,
+        "search_ms": [
+          50.3,
+          54.6,
+          51.6,
+          53.2
+        ],
+        "pdf_ms": 243.4,
+        "library_pss_mib": 159.46,
+        "reader_pss_mib": 190.48
+      }
+    ],
+    "Tauri": [
+      {
+        "startup_ms": 801.1,
+        "search_ms": [
+          204.5,
+          215.5,
+          238.0,
+          216.3
+        ],
+        "pdf_ms": 193.0,
+        "library_pss_mib": 263.24,
+        "reader_pss_mib": 312.28
+      },
+      {
+        "startup_ms": 660.4,
+        "search_ms": [
+          213.9,
+          206.4,
+          209.2,
+          212.8
+        ],
+        "pdf_ms": 186.2,
+        "library_pss_mib": 261.87,
+        "reader_pss_mib": 300.49
+      },
+      {
+        "startup_ms": 583.5,
+        "search_ms": [
+          236.5,
+          239.7,
+          223.3,
+          224.9
+        ],
+        "pdf_ms": 191.8,
+        "library_pss_mib": 263.33,
+        "reader_pss_mib": 299.88
+      },
+      {
+        "startup_ms": 666.5,
+        "search_ms": [
+          220.3,
+          216.8,
+          226.1,
+          205.6
+        ],
+        "pdf_ms": 198.2,
+        "library_pss_mib": 262.5,
+        "reader_pss_mib": 310.88
+      },
+      {
+        "startup_ms": 599.4,
+        "search_ms": [
+          211.6,
+          210.6,
+          210.7,
+          210.3
+        ],
+        "pdf_ms": 214.6,
+        "library_pss_mib": 262.28,
+        "reader_pss_mib": 299.29
+      }
+    ]
+  }
+}

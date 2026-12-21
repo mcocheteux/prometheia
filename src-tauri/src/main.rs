@@ -11,6 +11,7 @@ mod pdf_text;
 mod reader;
 mod research;
 mod research_clipboard;
+mod clip_image;
 
 use prometheia_library::cloud::{CloudConnection, CloudSetup, CloudStep};
 use desktop_catalog::DesktopCatalog;

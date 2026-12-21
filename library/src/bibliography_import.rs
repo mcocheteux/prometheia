@@ -6,11 +6,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Deserialize)]
 pub struct BibliographyReference {
-    title: String,
-    kind: String,
-    fields: BTreeMap<String, String>,
-    creators: Vec<Creator>,
-    tags: Vec<String>,
+    pub title: String,
+    pub kind: String,
+    pub fields: BTreeMap<String, String>,
+    pub creators: Vec<Creator>,
+    pub tags: Vec<String>,
 }
 
 #[derive(Default, Debug, Serialize)]

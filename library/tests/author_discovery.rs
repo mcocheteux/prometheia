@@ -145,3 +145,57 @@ fn matching_full_author_names_connect_groups_graphs_and_evidence() {
         ]
     );
 }
+
+#[test]
+fn desktop_group_graph_uses_complete_memberships_and_scope() {
+    let directory = tempdir().unwrap();
+    let library = Library::open(directory.path()).unwrap();
+    let db = Connection::open(directory.path().join("library.sqlite")).unwrap();
+    db.execute(
+        "INSERT INTO collections VALUES ('scope',NULL,'Scope','Fixture')",
+        [],
+    )
+    .unwrap();
+    for number in 0..15 {
+        let id = format!("paper-{number:02}");
+        let names = if number < 5 {
+            json!(["Alice Alpha"])
+        } else {
+            json!(["Alice Alpha", "Bob Beta"])
+        };
+        db.execute("INSERT INTO refs (id,title,kind,authors,fields,tags) VALUES (?1,?1,'journalArticle',?2,'{}','[]')", params![id,names.to_string()]).unwrap();
+        if number < 12 {
+            db.execute("INSERT INTO memberships VALUES ('scope',?1,0)", [&id])
+                .unwrap();
+        }
+    }
+    let groups =
+        serde_json::to_value(library.all_research_groups("author", None, None).unwrap()).unwrap();
+    let groups = groups.as_array().unwrap();
+    let keys = groups
+        .iter()
+        .map(|g| g["key"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        library
+            .research_group_map_links("author", &keys, None)
+            .unwrap(),
+        vec![(0, 1, 10)]
+    );
+    assert_eq!(
+        library
+            .research_group_map_links("author", &keys, Some("scope"))
+            .unwrap(),
+        vec![(0, 1, 7)]
+    );
+    assert!(
+        groups[0]["example_paper_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|id| !groups[1]["example_paper_ids"]
+                .as_array()
+                .unwrap()
+                .contains(id))
+    );
+}

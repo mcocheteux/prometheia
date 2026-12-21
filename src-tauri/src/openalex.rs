@@ -37,6 +37,13 @@ pub struct EnrichedCitationMap {
     openalex_message: Option<String>,
 }
 
+impl EnrichedCitationMap {
+    pub(crate) fn into_graph_parts(self) -> (CitationMap, Vec<(String, String)>, Option<String>) {
+        let edges = self.openalex_edges.into_iter().map(|edge| (edge.from, edge.to)).collect();
+        (self.local, edges, self.openalex_message)
+    }
+}
+
 #[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 struct OpenAlexEdge {
     from: String,

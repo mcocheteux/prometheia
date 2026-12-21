@@ -1,0 +1,349 @@
+{
+  "date": "2026-12-18",
+  "method": "Five alternating paired launches per fixture, 10,000-reference isolated fixture, 1360x900 X11 desktop, same GPUI release executable and pinned PDFium runtime, software renderer. Measured visible first full page and checked actual renderer trace; PSS settles 5 seconds; 4 title search samples per trial. Additional parity-only UI changes were made after building this benchmark executable.",
+  "platform": "Linux-6.8.0-149-generic-x86_64-with-glibc2.35",
+  "native_binary_sha256": "e958ee517c9dc43d5f77dccda1d4418e9af5e9ab8bbf3c1f1aa89e824466c99b",
+  "pdfium_sha256": "f728930966f503652b92acc89b9374a2eeca00ce42e26dccd3e4b5c5161b2d64",
+  "Hayro": "0.10.0",
+  "PDFium": "Chromium 7881",
+  "fixtures": {
+    "short": {
+      "summary": {
+        "PDFium": {
+          "startup_ms": 805.9,
+          "search_ms": 57.150000000000006,
+          "pdf_ms": 152.2,
+          "library_pss_mib": 169.69,
+          "reader_pss_mib": 195.17
+        },
+        "Hayro": {
+          "startup_ms": 751.8,
+          "search_ms": 56.4,
+          "pdf_ms": 153.3,
+          "library_pss_mib": 168.7,
+          "reader_pss_mib": 193.95
+        }
+      },
+      "samples": {
+        "PDFium": [
+          {
+            "startup_ms": 819.9,
+            "search_ms": [
+              54.7,
+              56.9,
+              62.1,
+              57.2
+            ],
+            "pdf_ms": 152.2,
+            "library_pss_mib": 170.17,
+            "reader_pss_mib": 195.99
+          },
+          {
+            "startup_ms": 831.7,
+            "search_ms": [
+              60.0,
+              62.8,
+              56.3,
+              56.9
+            ],
+            "pdf_ms": 157.9,
+            "library_pss_mib": 165.34,
+            "reader_pss_mib": 191.07
+          },
+          {
+            "startup_ms": 765.5,
+            "search_ms": [
+              59.3,
+              63.0,
+              57.1,
+              62.7
+            ],
+            "pdf_ms": 149.0,
+            "library_pss_mib": 165.43,
+            "reader_pss_mib": 191.09
+          },
+          {
+            "startup_ms": 805.9,
+            "search_ms": [
+              56.4,
+              57.2,
+              53.8,
+              59.3
+            ],
+            "pdf_ms": 152.6,
+            "library_pss_mib": 169.83,
+            "reader_pss_mib": 195.56
+          },
+          {
+            "startup_ms": 736.2,
+            "search_ms": [
+              54.7,
+              58.9,
+              55.4,
+              55.5
+            ],
+            "pdf_ms": 149.5,
+            "library_pss_mib": 169.69,
+            "reader_pss_mib": 195.17
+          }
+        ],
+        "Hayro": [
+          {
+            "startup_ms": 750.1,
+            "search_ms": [
+              56.7,
+              62.2,
+              59.8,
+              53.8
+            ],
+            "pdf_ms": 143.5,
+            "library_pss_mib": 168.65,
+            "reader_pss_mib": 193.95
+          },
+          {
+            "startup_ms": 682.6,
+            "search_ms": [
+              60.8,
+              54.7,
+              52.1,
+              58.1
+            ],
+            "pdf_ms": 149.9,
+            "library_pss_mib": 172.83,
+            "reader_pss_mib": 198.62
+          },
+          {
+            "startup_ms": 777.4,
+            "search_ms": [
+              56.0,
+              56.4,
+              61.3,
+              52.4
+            ],
+            "pdf_ms": 153.3,
+            "library_pss_mib": 168.7,
+            "reader_pss_mib": 193.52
+          },
+          {
+            "startup_ms": 751.8,
+            "search_ms": [
+              54.5,
+              54.7,
+              55.8,
+              64.5
+            ],
+            "pdf_ms": 157.9,
+            "library_pss_mib": 172.71,
+            "reader_pss_mib": 198.45
+          },
+          {
+            "startup_ms": 857.6,
+            "search_ms": [
+              56.4,
+              55.4,
+              62.1,
+              64.0
+            ],
+            "pdf_ms": 157.9,
+            "library_pss_mib": 167.25,
+            "reader_pss_mib": 192.94
+          }
+        ]
+      }
+    },
+    "atlas": {
+      "summary": {
+        "PDFium": {
+          "startup_ms": 819.8,
+          "search_ms": 59.6,
+          "pdf_ms": 192.6,
+          "library_pss_mib": 167.34,
+          "reader_pss_mib": 244.31
+        },
+        "Hayro": {
+          "startup_ms": 780.3,
+          "search_ms": 58.25,
+          "pdf_ms": 197.1,
+          "library_pss_mib": 229.82,
+          "reader_pss_mib": 297.6
+        }
+      },
+      "samples": {
+        "PDFium": [
+          {
+            "startup_ms": 763.9,
+            "search_ms": [
+              54.7,
+              56.6,
+              60.4,
+              60.1
+            ],
+            "pdf_ms": 192.6,
+            "library_pss_mib": 167.34,
+            "reader_pss_mib": 244.21
+          },
+          {
+            "startup_ms": 831.4,
+            "search_ms": [
+              62.3,
+              64.0,
+              53.6,
+              55.1
+            ],
+            "pdf_ms": 194.3,
+            "library_pss_mib": 171.76,
+            "reader_pss_mib": 249.08
+          },
+          {
+            "startup_ms": 851.3,
+            "search_ms": [
+              59.0,
+              61.6,
+              59.7,
+              56.5
+            ],
+            "pdf_ms": 142.6,
+            "library_pss_mib": 166.92,
+            "reader_pss_mib": 244.31
+          },
+          {
+            "startup_ms": 712.4,
+            "search_ms": [
+              62.2,
+              55.1,
+              64.4,
+              59.5
+            ],
+            "pdf_ms": 147.4,
+            "library_pss_mib": 171.41,
+            "reader_pss_mib": 248.88
+          },
+          {
+            "startup_ms": 819.8,
+            "search_ms": [
+              69.1,
+              55.5,
+              62.1,
+              55.4
+            ],
+            "pdf_ms": 208.4,
+            "library_pss_mib": 166.66,
+            "reader_pss_mib": 244.04
+          }
+        ],
+        "Hayro": [
+          {
+            "startup_ms": 698.1,
+            "search_ms": [
+              60.1,
+              60.7,
+              57.1,
+              64.0
+            ],
+            "pdf_ms": 142.5,
+            "library_pss_mib": 229.82,
+            "reader_pss_mib": 297.51
+          },
+          {
+            "startup_ms": 796.6,
+            "search_ms": [
+              55.5,
+              55.3,
+              59.5,
+              54.2
+            ],
+            "pdf_ms": 197.1,
+            "library_pss_mib": 230.39,
+            "reader_pss_mib": 298.06
+          },
+          {
+            "startup_ms": 770.1,
+            "search_ms": [
+              57.8,
+              57.1,
+              61.9,
+              58.5
+            ],
+            "pdf_ms": 199.4,
+            "library_pss_mib": 230.1,
+            "reader_pss_mib": 301.94
+          },
+          {
+            "startup_ms": 837.5,
+            "search_ms": [
+              58.0,
+              61.9,
+              65.7,
+              59.7
+            ],
+            "pdf_ms": 146.8,
+            "library_pss_mib": 227.51,
+            "reader_pss_mib": 295.38
+          },
+          {
+            "startup_ms": 780.3,
+            "search_ms": [
+              58.0,
+              56.9,
+              56.8,
+              60.5
+            ],
+            "pdf_ms": 201.0,
+            "library_pss_mib": 229.73,
+            "reader_pss_mib": 297.6
+          }
+        ]
+      }
+    }
+  },
+  "final_build_smoke": {
+    "sha256": "53f7f379d740b0678d523744445bd29623a70e6ad90a07ae02148dd017403a0e",
+    "method": "One final pair on atlas after parity changes; after reader memory settles, keyboard Right and visible green page-two swatch; page two may have been prefetched. Smoke check only.",
+    "summary": {
+      "PDFium": {
+        "startup_ms": 806.7,
+        "search_ms": 59.8,
+        "pdf_ms": 197.5,
+        "library_pss_mib": 172.31,
+        "reader_pss_mib": 249.48,
+        "next_page_ms": 96.2
+      },
+      "Hayro": {
+        "startup_ms": 818.7,
+        "search_ms": 61.099999999999994,
+        "pdf_ms": 205.7,
+        "library_pss_mib": 230.58,
+        "reader_pss_mib": 298.06,
+        "next_page_ms": 108.5
+      }
+    },
+    "samples": {
+      "PDFium": [
+        {
+          "startup_ms": 806.7,
+          "search_ms": [
+            63.6,
+            56.0
+          ],
+          "pdf_ms": 197.5,
+          "library_pss_mib": 172.31,
+          "reader_pss_mib": 249.48,
+          "next_page_ms": 96.2
+        }
+      ],
+      "Hayro": [
+        {
+          "startup_ms": 818.7,
+          "search_ms": [
+            64.6,
+            57.6
+          ],
+          "pdf_ms": 205.7,
+          "library_pss_mib": 230.58,
+          "reader_pss_mib": 298.06,
+          "next_page_ms": 108.5
+        }
+      ]
+    }
+  }
+}
