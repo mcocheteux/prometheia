@@ -49,3 +49,24 @@ The native text input is adapted from the GPUI Apache-2.0 example. Its license a
 ## Desktop benchmark
 
 See [benchmark results and methodology](benchmark/README.md) for the comparison with the installed Tauri build. The benchmark uses a dedicated Linux X11 desktop and a synthetic library, alternating the application order across trials.
+
+## Native release candidates
+
+The release feature uses the existing Prometheia library directory and application identity, preserving the SQLite database and managed PDFs when upgrading from the Tauri release. The normal preview build continues to use its own identity and data directory. Close the running desktop before installing a candidate. The existing Chromium connector and configured MCP command use the same `prometheia` URL scheme and executable name.
+
+Build the Linux x64 package on Ubuntu 22.04 or another compatible Linux x64 environment with Rust 1.100.1, Node.js, Python 3.12+, the native GPUI development dependencies and `dpkg-deb`:
+
+```sh
+cargo +1.100.1 build --release --locked --features release-app --manifest-path native-ui/Cargo.toml
+python3 native-ui/tooling/package.py --target x86_64-unknown-linux-gnu --binary native-ui/target/release/prometheia-gpui --output /path/to/linux-candidate
+```
+
+On Windows x64, use the MSVC Rust 1.100.1 toolchain, Node.js, Python 3.12+, Git for Windows and NSIS:
+
+```powershell
+$env:RUSTFLAGS = "-C target-feature=+crt-static"
+cargo +1.100.1-x86_64-pc-windows-msvc build --release --locked --features release-app --manifest-path native-ui/Cargo.toml
+python native-ui/tooling/package.py --target x86_64-pc-windows-msvc --binary native-ui/target/release/prometheia-gpui.exe --output C:\path\to\windows-candidate
+```
+
+The packaging tool verifies the pinned rclone and PDFium runtimes, installs the launcher and icon, and generates the matching source archive, dependency notices and SHA-256 manifest. The Windows GitHub workflow builds the unsigned installer, retains its artifact and exercises install, CLI, MCP, activation and uninstall. Linux and Windows packages are release candidates; macOS packaging and signing remain separate.

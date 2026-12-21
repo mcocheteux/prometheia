@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Prometheia
+Comment=Local research and reference manager
+Exec=/usr/bin/prometheia %u
+Icon=prometheia
+Categories=Education;Science;
+MimeType=x-scheme-handler/prometheia;
+StartupWMClass=com.mattiko.prometheia
+Terminal=false

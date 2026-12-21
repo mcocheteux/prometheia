@@ -1,11 +1,15 @@
 [package]
 name = "prometheia-gpui"
-version = "0.6.0"
+version = "0.7.0-rc.1"
 license = "AGPL-3.0-only"
 edition = "2024"
 publish = false
 
+[features]
+release-app = []
+
 [dependencies]
+dirs = "=6.0.0"
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["x11"] }
 prometheia-library = { path = "../library" }
@@ -29,3 +33,6 @@ image = { version = "=0.25.10", default-features = false, features = ["png", "jp
 rquickjs = "=0.15.0"
 rmcp = { version = "=3.13.0", default-features = false, features = ["server", "macros", "transport-io"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+[build-dependencies]
+embed-resource = "=3.0.12"
