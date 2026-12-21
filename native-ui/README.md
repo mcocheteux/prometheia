@@ -16,7 +16,7 @@ Use a separate library directory for testing. If copying a live library, create 
 
 The preview also supports `prometheia-gpui mcp --library /path/to/preview-library`, using the same Rust MCP service. Agent access is controlled by the preview library's settings.
 
-The pinned PDFium renderer uses the Chromium engine through Rust bindings and feeds its BGRA bitmap directly into GPUI. The runtime installer verifies the Linux x64 archive and installs the license notices. A development override is available through `PROMETHEIA_PDFIUM_LIBRARY`. Settings also offers the experimental Hayro 0.10 renderer, selectable at launch with `PROMETHEIA_PDF_RENDERER=hayro`. Hayro draws the page in Rust, and PDFium supplies the geometry, text, outline and links. If Hayro returns an error or incompatible page geometry, the reader uses PDFium. PDFium remains the default.
+The pinned PDFium renderer uses the Chromium engine through Rust bindings and feeds its BGRA bitmap directly into GPUI. The runtime installer verifies the pinned Linux x64 or macOS arm64/x64 archive and installs the license notices. The macOS application package still requires platform testing and signing. A development override is available through `PROMETHEIA_PDFIUM_LIBRARY`. Settings also offers the experimental Hayro 0.10 renderer, selectable at launch with `PROMETHEIA_PDF_RENDERER=hayro`. Hayro draws the page in Rust, and PDFium supplies the geometry, text, outline and links. If Hayro returns an error or incompatible page geometry, the reader uses PDFium. PDFium remains the default.
 
 ## Preview scope
 

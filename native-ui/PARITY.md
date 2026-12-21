@@ -1,6 +1,6 @@
 # Native preview parity audit
 
-The GPUI candidate targets the shipped Tauri desktop UI at PR #24. This audit records Linux desktop interaction tests, shared service regressions and remaining release verification. The native branch is awaiting user validation.
+The GPUI candidate targets the shipped Tauri desktop UI at PR #24. This audit records Linux desktop interaction tests, shared service regressions and remaining release verification. The native preview is merged through PR #26 and remains available beside the installed Tauri release.
 
 ## Linux desktop verification · December 19, 2026
 
@@ -31,4 +31,4 @@ The desktop tests used an isolated 10,000-reference SQLite fixture with 20 PDFs,
 - 74 shared library regression tests and 1 explicitly run authenticated WebDAV integration test passed.
 - 46 web/Tauri frontend unit tests passed; the Vite production build succeeded.
 
-The native candidate remains a draft. Live OAuth account verification, OS connector registration, Windows/macOS packaging and additional accessibility and reader-format QA are release validation work.
+Live OAuth account verification, OS connector registration, Windows/macOS packaging and additional accessibility and reader-format QA are release validation work. Pinned PDFium runtime preparation now supports both macOS architectures; the native macOS build must still be compiled, tested, signed and notarized on a Mac.

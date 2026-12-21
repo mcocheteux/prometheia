@@ -1,0 +1,377 @@
+{
+  "date": "2026-12-21",
+  "platform": "Intel Core i7-14650HX / Intel RPL-S integrated GPU, Linux x86-64",
+  "display": "Weston GL headless backend, Xwayland DRI3 rootful 1360x900, Openbox and picom GLX; GPU selected in GPUI Vulkan logs and all map process trees held /dev/dri/renderD128. Network disabled.",
+  "source": "Baseline GPUI PR #26 merged (55f8d75), optimized candidate based on that source; installed Tauri PR #24 (bd90f95).",
+  "sha256": {
+    "baseline": "ea77ea3010f7a629f4bd702e3d3c667f272051c9a810906365ff72406da4bfd4",
+    "candidate": "d71db51e304ae48127c021ecabd4dfe57a7f3575e02f53875babf124fec85cd1",
+    "tauri": "2a604d41df5e00d3e9ce8039c6d45b80ce62c005cb3fb2ee038bd5e057165b68",
+    "libpdfium.so": "f728930966f503652b92acc89b9374a2eeca00ce42e26dccd3e4b5c5161b2d64"
+  },
+  "fixtures": {
+    "graph": "10,004 references; 21 PDF identifier links; SHA-256 SQLite 71b02bd3aa8cf21418fd3129f6de36ce813227fdada24a7d13f5dfbbb6540035",
+    "reader": "10,000 references; 72-page 54 MiB atlas PDF; SHA-256 SQLite b152af3f173d6267098c4108debec659e08183c530bb3859aa7033729c54f501"
+  },
+  "method": "Three rotated trials per build and phase. Map: five wheel-to-screen samples, total CPU for first four, then zoom to roughly comparable scale (eight GPUI, five Tauri wheel steps) and 30-event drag. Different layouts and slightly different zoom scales; CPU ticks have 10 ms granularity. Reader: first page and five successive arrow-key page turns, 350 ms between turns, color swatches detected on each page. PSS settled for five seconds. Search was disabled in the page-turn comparison after a search pilot timed out on Tauri's exact pixel equality; no pilot results included. Screen polling includes capture/dispatch overhead. Other processes were active on this laptop.",
+  "summary": {
+    "graph": {
+      "Baseline": {
+        "zoom_ms": 173.9,
+        "overview_zoom_cpu_s": 0.030000000000000027,
+        "idle_cpu_s": 0.0,
+        "map_pss_mib": 126.33,
+        "pan_30_events_elapsed_ms": 849.5,
+        "pan_cpu_s": 0.08999999999999997
+      },
+      "Candidate": {
+        "zoom_ms": 170.1,
+        "overview_zoom_cpu_s": 0.010000000000000009,
+        "idle_cpu_s": 0.0,
+        "map_pss_mib": 130.41,
+        "pan_30_events_elapsed_ms": 841.5,
+        "pan_cpu_s": 0.09999999999999998
+      },
+      "Tauri": {
+        "zoom_ms": 161.0,
+        "overview_zoom_cpu_s": 0.16000000000000014,
+        "idle_cpu_s": 0.0,
+        "map_pss_mib": 309.3,
+        "pan_30_events_elapsed_ms": 839.6,
+        "pan_cpu_s": 0.3299999999999996
+      }
+    },
+    "reader": {
+      "Baseline": {
+        "startup_ms": 655.4,
+        "pdf_ms": 161.1,
+        "library_pss_mib": 99.69,
+        "reader_pss_mib": 169.72,
+        "next_page_ms": 107.9,
+        "page_turns_ms": 105.7
+      },
+      "Candidate": {
+        "startup_ms": 640.9,
+        "pdf_ms": 164.9,
+        "library_pss_mib": 99.44,
+        "reader_pss_mib": 169.77,
+        "next_page_ms": 81.5,
+        "page_turns_ms": 101.2
+      },
+      "Tauri": {
+        "startup_ms": 1103.5,
+        "pdf_ms": 599.3,
+        "library_pss_mib": 302.48,
+        "reader_pss_mib": 409.05,
+        "next_page_ms": 131.7,
+        "page_turns_ms": 118.1
+      }
+    }
+  },
+  "samples": {
+    "graph": {
+      "Baseline": [
+        {
+          "gpu_devices": [
+            "/dev/dri/renderD128"
+          ],
+          "zoom_ms": [
+            141.4,
+            150.8,
+            157.4,
+            152.2,
+            150.5
+          ],
+          "overview_zoom_cpu_s": 0.030000000000000027,
+          "idle_cpu_s": 0.010000000000000009,
+          "map_pss_mib": 127.54,
+          "pan_30_events_elapsed_ms": 1201.5,
+          "pan_cpu_s": 0.07000000000000006
+        },
+        {
+          "gpu_devices": [
+            "/dev/dri/renderD128"
+          ],
+          "zoom_ms": [
+            175.3,
+            161.6,
+            173.9,
+            178.3,
+            174.9
+          ],
+          "overview_zoom_cpu_s": 0.030000000000000027,
+          "idle_cpu_s": 0.0,
+          "map_pss_mib": 126.33,
+          "pan_30_events_elapsed_ms": 849.5,
+          "pan_cpu_s": 0.09999999999999998
+        },
+        {
+          "gpu_devices": [
+            "/dev/dri/renderD128"
+          ],
+          "zoom_ms": [
+            181.2,
+            167.2,
+            176.7,
+            179.5,
+            175.4
+          ],
+          "overview_zoom_cpu_s": 0.030000000000000027,
+          "idle_cpu_s": 0.0,
+          "map_pss_mib": 126.13,
+          "pan_30_events_elapsed_ms": 826.8,
+          "pan_cpu_s": 0.08999999999999997
+        }
+      ],
+      "Candidate": [
+        {
+          "gpu_devices": [
+            "/dev/dri/renderD128"
+          ],
+          "zoom_ms": [
+            148.8,
+            151.9,
+            139.9,
+            145.2,
+            149.9
+          ],
+          "overview_zoom_cpu_s": 0.019999999999999962,
+          "idle_cpu_s": 0.0,
+          "map_pss_mib": 131.33,
+          "pan_30_events_elapsed_ms": 817.5,
+          "pan_cpu_s": 0.09999999999999998
+        },
+        {
+          "gpu_devices": [
+            "/dev/dri/renderD128"
+          ],
+          "zoom_ms": [
+            184.0,
+            181.8,
+            171.2,
+            196.5,
+            170.1
+          ],
+          "overview_zoom_cpu_s": 0.010000000000000009,
+          "idle_cpu_s": 0.0,
+          "map_pss_mib": 130.41,
+          "pan_30_events_elapsed_ms": 841.5,
+          "pan_cpu_s": 0.09999999999999998
+        },
+        {
+          "gpu_devices": [
+            "/dev/dri/renderD128"
+          ],
+          "zoom_ms": [
+            181.3,
+            173.9,
+            164.9,
+            165.6,
+            479.4
+          ],
+          "overview_zoom_cpu_s": 0.010000000000000009,
+          "idle_cpu_s": 0.019999999999999907,
+          "map_pss_mib": 130.18,
+          "pan_30_events_elapsed_ms": 876.5,
+          "pan_cpu_s": 0.1100000000000001
+        }
+      ],
+      "Tauri": [
+        {
+          "gpu_devices": [
+            "/dev/dri/renderD128"
+          ],
+          "zoom_ms": [
+            156.5,
+            157.7,
+            147.8,
+            153.4,
+            150.9
+          ],
+          "overview_zoom_cpu_s": 0.13000000000000034,
+          "idle_cpu_s": 0.0,
+          "map_pss_mib": 309.3,
+          "pan_30_events_elapsed_ms": 831.5,
+          "pan_cpu_s": 0.3099999999999996
+        },
+        {
+          "gpu_devices": [
+            "/dev/dri/renderD128"
+          ],
+          "zoom_ms": [
+            154.6,
+            163.6,
+            161.0,
+            173.6,
+            159.1
+          ],
+          "overview_zoom_cpu_s": 0.16000000000000014,
+          "idle_cpu_s": 0.0,
+          "map_pss_mib": 300.79,
+          "pan_30_events_elapsed_ms": 839.6,
+          "pan_cpu_s": 0.38000000000000034
+        },
+        {
+          "gpu_devices": [
+            "/dev/dri/renderD128"
+          ],
+          "zoom_ms": [
+            177.0,
+            179.2,
+            175.4,
+            178.0,
+            203.5
+          ],
+          "overview_zoom_cpu_s": 0.18999999999999995,
+          "idle_cpu_s": 0.0,
+          "map_pss_mib": 309.94,
+          "pan_30_events_elapsed_ms": 1523.7,
+          "pan_cpu_s": 0.3299999999999996
+        }
+      ]
+    },
+    "reader": {
+      "Baseline": [
+        {
+          "startup_ms": 704.7,
+          "search_ms": [],
+          "pdf_ms": 155.8,
+          "library_pss_mib": 99.38,
+          "reader_pss_mib": 169.65,
+          "next_page_ms": 108.0,
+          "page_turns_ms": [
+            108.0,
+            98.6,
+            105.6,
+            109.9,
+            121.5
+          ]
+        },
+        {
+          "startup_ms": 655.4,
+          "search_ms": [],
+          "pdf_ms": 161.4,
+          "library_pss_mib": 99.69,
+          "reader_pss_mib": 169.85,
+          "next_page_ms": 107.5,
+          "page_turns_ms": [
+            107.5,
+            103.3,
+            113.4,
+            105.7,
+            158.2
+          ]
+        },
+        {
+          "startup_ms": 564.2,
+          "search_ms": [],
+          "pdf_ms": 161.1,
+          "library_pss_mib": 99.93,
+          "reader_pss_mib": 169.72,
+          "next_page_ms": 107.9,
+          "page_turns_ms": [
+            107.9,
+            90.6,
+            85.6,
+            84.0,
+            88.4
+          ]
+        }
+      ],
+      "Candidate": [
+        {
+          "startup_ms": 725.2,
+          "search_ms": [],
+          "pdf_ms": 164.9,
+          "library_pss_mib": 99.44,
+          "reader_pss_mib": 169.77,
+          "next_page_ms": 62.0,
+          "page_turns_ms": [
+            62.0,
+            104.7,
+            112.9,
+            104.5,
+            95.8
+          ]
+        },
+        {
+          "startup_ms": 640.9,
+          "search_ms": [],
+          "pdf_ms": 236.5,
+          "library_pss_mib": 99.0,
+          "reader_pss_mib": 169.17,
+          "next_page_ms": 125.0,
+          "page_turns_ms": [
+            125.0,
+            100.8,
+            118.8,
+            124.5,
+            101.2
+          ]
+        },
+        {
+          "startup_ms": 618.9,
+          "search_ms": [],
+          "pdf_ms": 159.8,
+          "library_pss_mib": 99.6,
+          "reader_pss_mib": 169.99,
+          "next_page_ms": 81.5,
+          "page_turns_ms": [
+            81.5,
+            88.4,
+            95.8,
+            96.0,
+            104.3
+          ]
+        }
+      ],
+      "Tauri": [
+        {
+          "startup_ms": 1360.2,
+          "search_ms": [],
+          "pdf_ms": 611.4,
+          "library_pss_mib": 302.48,
+          "reader_pss_mib": 409.05,
+          "next_page_ms": 135.8,
+          "page_turns_ms": [
+            135.8,
+            185.8,
+            140.2,
+            118.1,
+            125.0
+          ]
+        },
+        {
+          "startup_ms": 1103.5,
+          "search_ms": [],
+          "pdf_ms": 599.3,
+          "library_pss_mib": 299.72,
+          "reader_pss_mib": 404.34,
+          "next_page_ms": 114.3,
+          "page_turns_ms": [
+            114.3,
+            263.4,
+            108.5,
+            112.6,
+            115.8
+          ]
+        },
+        {
+          "startup_ms": 733.9,
+          "search_ms": [],
+          "pdf_ms": 475.2,
+          "library_pss_mib": 303.4,
+          "reader_pss_mib": 410.75,
+          "next_page_ms": 131.7,
+          "page_turns_ms": [
+            131.7,
+            123.7,
+            102.1,
+            104.7,
+            97.3
+          ]
+        }
+      ]
+    }
+  }
+}

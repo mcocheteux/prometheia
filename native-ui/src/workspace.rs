@@ -256,6 +256,67 @@ fn map_world(point: (f32, f32), bounds: Bounds<Pixels>, zoom: f32, pan: (f32, f3
         0.5 + (point.1 - f32::from(bounds.origin.y) - h * 0.5 - pan.1) / (h * zoom.max(1.)),
     )
 }
+/// A bounded texture of the static graph nodes. The camera can transform this
+/// without emitting thousands of GPU primitives. Edges and selected nodes
+/// remain live, and close-up rendering uses the spatial index.
+struct MapOverview {
+    nodes: Arc<Vec<MapNode>>,
+    visible: Arc<Vec<bool>>,
+    size: (u32, u32),
+    color: u32,
+    image: Arc<gpui::RenderImage>,
+}
+
+impl MapOverview {
+    fn build(
+        nodes: Arc<Vec<MapNode>>,
+        visible: Arc<Vec<bool>>,
+        adjacency: &[Vec<usize>],
+        bounds: Bounds<Pixels>,
+        color: u32,
+        dimensions: (u32, u32),
+    ) -> Self {
+        let (width, height) = dimensions;
+        let sx = width as f32 / f32::from(bounds.size.width).max(1.);
+        let sy = height as f32 / f32::from(bounds.size.height).max(1.);
+        let mut pixels = image::RgbaImage::new(width, height);
+        for (index, node) in nodes.iter().enumerate() {
+            if visible.get(index) != Some(&true) {
+                continue;
+            }
+            // Nodes explicitly moved beyond the graph's world bounds remain
+            // live so they cannot disappear when the overview is used.
+            if !(0.0..=1.0).contains(&node.x) || !(0.0..=1.0).contains(&node.y) {
+                continue;
+            }
+            let linked = !adjacency[index].is_empty();
+            if linked { continue; }
+            let opacity = if node.count == 0 { 105. } else { 195. };
+            let radius = map_radius(node, nodes.len(), bounds, 1.);
+            let x = node.x * width as f32;
+            let y = node.y * height as f32;
+            let rx = radius * sx;
+            let ry = radius * sy;
+            for py in ((y - ry - 1.).floor() as i32).max(0)..((y + ry + 1.).ceil() as i32).min(height as i32) {
+                for px in ((x - rx - 1.).floor() as i32).max(0)..((x + rx + 1.).ceil() as i32).min(width as i32) {
+                    let distance = ((px as f32 + 0.5 - x) / rx).hypot((py as f32 + 0.5 - y) / ry);
+                    let coverage = ((1. - distance) * rx.min(ry) + 0.5).clamp(0., 1.);
+                    let alpha = (coverage * opacity) as u8;
+                    if alpha > pixels.get_pixel(px as u32, py as u32).0[3] {
+                        pixels.put_pixel(px as u32, py as u32, image::Rgba([
+                            color as u8, (color >> 8) as u8, (color >> 16) as u8, alpha,
+                        ]));
+                    }
+                }
+            }
+        }
+        Self {
+            nodes, visible, size: dimensions, color,
+            image: Arc::new(gpui::RenderImage::new(vec![image::Frame::new(pixels)])),
+        }
+    }
+}
+
 #[derive(Default)]
 struct StatsSummary {
     total: usize,
@@ -394,6 +455,7 @@ pub struct Workspace {
     map: MapData,
     map_revision: u64,
     map_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    map_overview: Rc<RefCell<Option<MapOverview>>>,
     map_drag: Option<MapDrag>,
     map_search: Entity<TextInput>,
     map_query: String,
@@ -520,6 +582,7 @@ impl Workspace {
             },
             map_revision: 0,
             map_bounds: Rc::new(RefCell::new(None)),
+            map_overview: Rc::new(RefCell::new(None)),
             map_drag: None,
             map_search,
             map_query: String::new(),
@@ -5711,6 +5774,19 @@ impl Workspace {
                         )),
                     )
                 });
+        let adjacent_images = [page.checked_sub(1), page.checked_add(1)]
+            .into_iter().flatten()
+            .filter_map(|page| tab.images.get(&page).map(|image| image.image.clone()))
+            .collect::<Vec<_>>();
+        let warm_pages = canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                let offscreen = Bounds::new(point(px(-2.), px(-2.)), size(px(1.), px(1.)));
+                for image in adjacent_images {
+                    let _ = window.paint_image(offscreen, offscreen, gpui::Corners::default(), image, 0, false);
+                }
+            },
+        ).absolute().size(px(1.));
         let scroll = tab.scroll.clone();
         let weak = cx.entity().downgrade();
         scroll.set_scroll_handler(move |event, _, cx| {
@@ -5764,7 +5840,8 @@ impl Workspace {
                             .h_full()
                             .bg(rgb(t.stage))
                             .overflow_x_scroll()
-                            .child(document),
+                            .child(document)
+                            .child(warm_pages),
                     )
                     .children(notes),
             )
@@ -6461,6 +6538,7 @@ impl Workspace {
         let spatial = self.map.spatial.clone();
         let adjacency = self.map.neighbors.clone();
         let visible_count = self.map.visible_ranked.len();
+        let isolated_count = nodes.len().saturating_sub(self.map.linked_nodes);
         let drag_override = self.map_drag.and_then(|drag| drag.node.zip(drag.position));
         let zoom = self.map.zoom;
         let pan = self.map.pan;
@@ -6469,6 +6547,7 @@ impl Workspace {
         let directed = self.map.kind == "Papers"
             || self.map.kind == "Related" && self.related_connection != "related";
         let bounds_holder = self.map_bounds.clone();
+        let overview = self.map_overview.clone();
         let graph = canvas(
             move |bounds, _, _| {
                 *bounds_holder.borrow_mut() = Some(bounds);
@@ -6563,10 +6642,46 @@ impl Workspace {
                         window.paint_path(path, gpui::rgba((t.accent << 8) | 0xb0));
                     }
                 }
+                let mut cached = visible_count >= 1000 && isolated_count >= 1000
+                    && zoom <= 2.5 && drag_override.is_none()
+                    && bounds.size.width > px(1.) && bounds.size.height > px(1.);
+                if cached {
+                    let dimensions = (
+                        (f32::from(bounds.size.width) * 2.).clamp(1., 2048.) as u32,
+                        (f32::from(bounds.size.height) * 2.).clamp(1., 2048.) as u32,
+                    );
+                    let color = t.muted;
+                    let mut cache = overview.borrow_mut();
+                    if cache.as_ref().is_none_or(|entry| {
+                        !Arc::ptr_eq(&entry.nodes, &nodes)
+                            || !Arc::ptr_eq(&entry.visible, &visible)
+                            || entry.size != dimensions || entry.color != color
+                    }) {
+                        if let Some(old) = cache.take() {
+                            let _ = window.drop_image(old.image);
+                        }
+                        *cache = Some(MapOverview::build(
+                            nodes.clone(), visible.clone(), &adjacency, bounds, color, dimensions,
+                        ));
+                    }
+                    if let Some(entry) = cache.as_ref() {
+                        let (x, y) = map_screen(0., 0., bounds, zoom, pan);
+                        let image_bounds = Bounds::new(
+                            point(px(x), px(y)), size(bounds.size.width * zoom, bounds.size.height * zoom),
+                        );
+                        cached = window.paint_image(
+                            bounds, image_bounds, gpui::Corners::default(), entry.image.clone(), 0, false,
+                        ).is_ok();
+                    }
+                }
                 for &i in &candidates {
                     let node = &nodes[i];
                     let (x, y) = position(i);
                     let active_node = active == Some(i);
+                    if cached && adjacency[i].is_empty() && !active_node && !neighbors.contains(&i)
+                        && (0.0..=1.0).contains(&node.x) && (0.0..=1.0).contains(&node.y) {
+                        continue;
+                    }
                     let radius = if active_node {
                         map_radius(node, nodes.len(), bounds, zoom).max(6.)
                     } else if !adjacency[i].is_empty() {
@@ -6613,7 +6728,7 @@ impl Workspace {
                 // Small graphs include labels by default; dense maps reveal them on zoom.
                 let show_labels = visible_count <= 40 || zoom >= (nodes.len() as f32).sqrt() / 4.;
                 let mut labels = Vec::new();
-                for &i in &candidates {
+                for i in candidates.iter().copied().filter(|&i| show_labels || active == Some(i)) {
                     let node = &nodes[i];
                     let (x, y) = position(i);
                     if x < left + 4. || x > right - 55. || y < top + 4. || y > bottom - 18. {
@@ -8903,6 +9018,11 @@ impl Workspace {
 }
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.view != View::Map {
+            if let Some(old) = self.map_overview.borrow_mut().take() {
+                let _ = window.drop_image(old.image);
+            }
+        }
         let t = self.theme();
         let content = match self.view {
             View::Library | View::Inbox => self.library_view(window, cx).into_any_element(),
@@ -9373,6 +9493,22 @@ mod map_tests {
         let indexed_time = start.elapsed();
         assert_eq!(linear,indexed);
         eprintln!("100k nodes, 300 queries: linear={linear_time:?}, indexed={indexed_time:?}");
+    }
+
+    #[test]
+    fn overview_only_caches_visible_isolated_nodes() {
+        let nodes = Arc::new([0.25, 0.5, 0.75].into_iter().map(|x| MapNode {
+            id: String::new(), label: String::new(), authors: String::new(),
+            count: 0, x, y: 0.5,
+        }).collect::<Vec<_>>());
+        let visible = Arc::new(vec![true, false, true]);
+        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(100.), px(100.)));
+        let overview = MapOverview::build(nodes, visible, &[vec![], vec![], vec![0]], bounds, 0x123456, (100, 100));
+        let pixels = overview.image.as_bytes(0).unwrap();
+        let alpha = |x: usize| pixels[(50 * 100 + x) * 4 + 3];
+        assert!(alpha(25) > 0);
+        assert_eq!(alpha(50), 0);
+        assert_eq!(alpha(75), 0);
     }
 
     #[test]
