@@ -208,12 +208,73 @@ impl MapEdge {
         }
     }
 }
+/// The graph retains world coordinates. A uniform grid bounds pointer hit
+/// testing and zoomed rendering to the nodes near the viewport.
+#[derive(Default)]
+struct MapSpatial {
+    cells: std::collections::HashMap<(i32, i32), Vec<usize>>,
+}
+impl MapSpatial {
+    const CELLS: f32 = 32.;
+    fn cell(x: f32, y: f32) -> (i32, i32) {
+        (
+            (x * Self::CELLS).floor() as i32,
+            (y * Self::CELLS).floor() as i32,
+        )
+    }
+    fn new(nodes: &[MapNode]) -> Self {
+        let mut grid = Self::default();
+        for (index, node) in nodes.iter().enumerate() {
+            grid.cells
+                .entry(Self::cell(node.x, node.y))
+                .or_default()
+                .push(index);
+        }
+        grid
+    }
+    fn query(&self, min: (f32, f32), max: (f32, f32)) -> Vec<usize> {
+        let (left, top) = Self::cell(min.0, min.1);
+        let (right, bottom) = Self::cell(max.0, max.1);
+        let mut result = Vec::new();
+        for x in left..=right {
+            for y in top..=bottom {
+                if let Some(nodes) = self.cells.get(&(x, y)) {
+                    result.extend_from_slice(nodes);
+                }
+            }
+        }
+        result
+    }
+}
+fn map_world(point: (f32, f32), bounds: Bounds<Pixels>, zoom: f32, pan: (f32, f32)) -> (f32, f32) {
+    let (w, h) = (
+        f32::from(bounds.size.width).max(1.),
+        f32::from(bounds.size.height).max(1.),
+    );
+    (
+        0.5 + (point.0 - f32::from(bounds.origin.x) - w * 0.5 - pan.0) / (w * zoom.max(1.)),
+        0.5 + (point.1 - f32::from(bounds.origin.y) - h * 0.5 - pan.1) / (h * zoom.max(1.)),
+    )
+}
+#[derive(Default)]
+struct StatsSummary {
+    total: usize,
+    pdf: usize,
+    unknown: usize,
+    decades: BTreeMap<i32, usize>,
+}
 #[derive(Default)]
 struct MapData {
     nodes: Arc<Vec<MapNode>>,
     edges: Arc<Vec<MapEdge>>,
     neighbors: Arc<Vec<Vec<usize>>>,
     visible: Arc<Vec<bool>>,
+    spatial: Arc<MapSpatial>,
+    ranked: Vec<usize>,
+    visible_ranked: Arc<Vec<usize>>,
+    visible_edges: usize,
+    linked_nodes: usize,
+    clusters: usize,
     selected: Option<usize>,
     hovered: Option<usize>,
     zoom: f32,
@@ -228,6 +289,7 @@ struct MapDrag {
     last: (f32, f32),
     node: Option<usize>,
     moved: bool,
+    position: Option<(f32, f32)>,
 }
 #[derive(Clone)]
 struct Preferences {
@@ -340,6 +402,7 @@ pub struct Workspace {
     map_connections: bool,
     map_loading: bool,
     map_all: bool,
+    map_focus: Option<usize>,
     project: Option<i64>,
     proposal_selection: Option<ProposalSelection>,
     suspended_proposal: Option<Form>,
@@ -351,6 +414,7 @@ pub struct Workspace {
     cloud_question: Value,
     settings_agent: Option<AgentDraft>,
     stats: Option<Value>,
+    stats_summary: StatsSummary,
     stats_folder: Option<String>,
     settings_sync: Value,
     sync_choices: BTreeMap<String, prometheia_library::SyncSide>,
@@ -464,6 +528,7 @@ impl Workspace {
             map_connections: false,
             map_loading: false,
             map_all: true,
+            map_focus: None,
             project: None,
             proposal_selection: None,
             suspended_proposal: None,
@@ -475,6 +540,7 @@ impl Workspace {
             cloud_question: Value::Null,
             settings_agent: None,
             stats: None,
+            stats_summary: StatsSummary::default(),
             stats_folder: None,
             settings_sync: Value::Null,
             sync_choices: BTreeMap::new(),
@@ -3678,6 +3744,7 @@ impl Workspace {
                     Ok(data) => {
                         this.status = data.message.clone().unwrap_or_default();
                         this.map = data;
+                        this.map_focus = None;
                         this.update_map_visibility();
                     }
                     Err(error) => {
@@ -3697,6 +3764,7 @@ impl Workspace {
 
     fn map_query_changed(&mut self, cx: &mut Context<Self>) {
         self.map_query = self.map_search.read(cx).value().trim().to_lowercase();
+        self.map_focus = None;
         self.map_page = 0;
         self.update_map_visibility();
         cx.notify();
@@ -3730,6 +3798,15 @@ impl Workspace {
                 }
             }
         }
+        if let Some(focus) = self.map_focus.filter(|&index| index < visible.len()) {
+            visible.fill(false);
+            visible[focus] = true;
+            for &edge_index in &self.map.neighbors[focus] {
+                let edge = &self.map.edges[edge_index];
+                visible[edge.from] = true;
+                visible[edge.to] = true;
+            }
+        }
         if self
             .map
             .selected
@@ -3737,6 +3814,20 @@ impl Workspace {
         {
             self.map.selected = None;
         }
+        self.map.visible_ranked = Arc::new(
+            self.map
+                .ranked
+                .iter()
+                .copied()
+                .filter(|&i| visible[i])
+                .collect(),
+        );
+        self.map.visible_edges = self
+            .map
+            .edges
+            .iter()
+            .filter(|edge| visible[edge.from] && visible[edge.to])
+            .count();
         self.map.visible = Arc::new(visible);
         self.fit_map_visible();
     }
@@ -3784,6 +3875,7 @@ impl Workspace {
             ..Default::default()
         };
         self.map_page = 0;
+        self.map_focus = None;
         self.map_connections = false;
         self.map_query.clear();
         self.map_search
@@ -3792,12 +3884,25 @@ impl Workspace {
     }
     fn map_hit(&self, point: (f32, f32)) -> Option<usize> {
         let bounds = (*self.map_bounds.borrow())?;
+        let min = map_world(
+            (point.0 - 17., point.1 - 17.),
+            bounds,
+            self.map.zoom,
+            self.map.pan,
+        );
+        let max = map_world(
+            (point.0 + 17., point.1 + 17.),
+            bounds,
+            self.map.zoom,
+            self.map.pan,
+        );
         self.map
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| self.map.visible.get(*i) == Some(&true))
-            .filter_map(|(i, node)| {
+            .spatial
+            .query(min, max)
+            .into_iter()
+            .filter(|&i| self.map.visible.get(i) == Some(&true))
+            .filter_map(|i| {
+                let node = &self.map.nodes[i];
                 let (x, y) = node_position(node, bounds, self.map.zoom, self.map.pan);
                 let distance = (x - point.0).powi(2) + (y - point.1).powi(2);
                 (distance
@@ -3817,6 +3922,7 @@ impl Workspace {
             last: point,
             node: self.map_hit(point),
             moved: false,
+            position: None,
         });
         cx.notify();
     }
@@ -3830,9 +3936,12 @@ impl Workspace {
             let delta = (point.0 - drag.last.0, point.1 - drag.last.1);
             if let Some(i) = drag.node {
                 if let Some(bounds) = *self.map_bounds.borrow() {
-                    let node = &mut Arc::make_mut(&mut self.map.nodes)[i];
-                    node.x += delta.0 / (f32::from(bounds.size.width).max(1.) * self.map.zoom);
-                    node.y += delta.1 / (f32::from(bounds.size.height).max(1.) * self.map.zoom);
+                    let node = &self.map.nodes[i];
+                    let (x, y) = drag.position.unwrap_or((node.x, node.y));
+                    drag.position = Some((
+                        x + delta.0 / (f32::from(bounds.size.width).max(1.) * self.map.zoom),
+                        y + delta.1 / (f32::from(bounds.size.height).max(1.) * self.map.zoom),
+                    ));
                     self.map.selected = Some(i);
                 }
             } else {
@@ -3852,8 +3961,17 @@ impl Workspace {
     }
     fn map_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(drag) = self.map_drag.take() {
+            if let Some((index, (x, y))) = drag.node.zip(drag.position) {
+                let node = &mut Arc::make_mut(&mut self.map.nodes)[index];
+                node.x = x;
+                node.y = y;
+                self.map.spatial = Arc::new(MapSpatial::new(&self.map.nodes));
+            }
             if !drag.moved {
                 self.map.selected = drag.node;
+                if drag.node.is_none() && self.map_focus.take().is_some() {
+                    self.update_map_visibility();
+                }
                 self.map_connections = false;
             }
             cx.notify();
@@ -3891,6 +4009,7 @@ impl Workspace {
             self.map_search
                 .update(cx, |input, cx| input.set_value("", cx));
             self.map_all = true;
+            self.map_focus = None;
             self.update_map_visibility();
         }
         self.map.selected = Some(index);
@@ -6339,6 +6458,10 @@ impl Workspace {
         let nodes = self.map.nodes.clone();
         let edges = self.map.edges.clone();
         let visible = self.map.visible.clone();
+        let spatial = self.map.spatial.clone();
+        let adjacency = self.map.neighbors.clone();
+        let visible_count = self.map.visible_ranked.len();
+        let drag_override = self.map_drag.and_then(|drag| drag.node.zip(drag.position));
         let zoom = self.map.zoom;
         let pan = self.map.pan;
         let selected = self.map.selected;
@@ -6356,10 +6479,23 @@ impl Workspace {
                 let right = f32::from(bounds.right());
                 let top = f32::from(bounds.top());
                 let bottom = f32::from(bounds.bottom());
-                let positions = nodes
-                    .iter()
-                    .map(|node| node_position(node, bounds, zoom, pan))
-                    .collect::<Vec<_>>();
+                let min = map_world((left - 18., top - 18.), bounds, zoom, pan);
+                let max = map_world((right + 18., bottom + 18.), bounds, zoom, pan);
+                let mut candidates = spatial.query(min, max);
+                if let Some((index, _)) = drag_override {
+                    if !candidates.contains(&index) {
+                        candidates.push(index);
+                    }
+                }
+                candidates.retain(|&i| visible.get(i) == Some(&true));
+                let position = |index: usize| {
+                    if let Some((i, (x, y))) = drag_override {
+                        if i == index {
+                            return map_screen(x, y, bounds, zoom, pan);
+                        }
+                    }
+                    node_position(&nodes[index], bounds, zoom, pan)
+                };
                 let active = selected.or(hovered);
                 let mut standard = PathBuilder::stroke(px(0.65));
                 let mut emphasized = PathBuilder::stroke(px(1.6));
@@ -6372,8 +6508,8 @@ impl Workspace {
                     if visible.get(a) != Some(&true) || visible.get(b) != Some(&true) {
                         continue;
                     }
-                    let (x1, y1) = positions[a];
-                    let (x2, y2) = positions[b];
+                    let (x1, y1) = position(a);
+                    let (x2, y2) = position(b);
                     if (x1 < left && x2 < left)
                         || (x1 > right && x2 > right)
                         || (y1 < top && y2 < top)
@@ -6427,11 +6563,9 @@ impl Workspace {
                         window.paint_path(path, gpui::rgba((t.accent << 8) | 0xb0));
                     }
                 }
-                for (i, node) in nodes.iter().enumerate() {
-                    if visible.get(i) != Some(&true) {
-                        continue;
-                    }
-                    let (x, y) = positions[i];
+                for &i in &candidates {
+                    let node = &nodes[i];
+                    let (x, y) = position(i);
                     let active_node = active == Some(i);
                     let radius = if active_node {
                         map_radius(node, nodes.len(), bounds, zoom).max(6.)
@@ -6450,11 +6584,17 @@ impl Workspace {
                     } else if active.is_some() {
                         70
                     } else if node.count == 0 {
-                        120
+                        105
                     } else {
                         195
                     };
-                    let color = if active_node { t.strong } else { t.accent };
+                    let color = if active_node {
+                        t.strong
+                    } else if adjacency[i].is_empty() {
+                        t.muted
+                    } else {
+                        t.accent
+                    };
                     window.paint_quad(gpui::quad(
                         Bounds::new(
                             point(px(x - radius), px(y - radius)),
@@ -6469,14 +6609,11 @@ impl Workspace {
                 }
                 // Labels are shaped only where sufficient screen space is available.
                 // Small graphs include labels by default; dense maps reveal them on zoom.
-                let show_labels = visible.iter().filter(|&&value| value).count() <= 40
-                    || zoom >= (nodes.len() as f32).sqrt() / 4.;
+                let show_labels = visible_count <= 40 || zoom >= (nodes.len() as f32).sqrt() / 4.;
                 let mut labels = Vec::new();
-                for (i, node) in nodes.iter().enumerate() {
-                    if visible.get(i) != Some(&true) {
-                        continue;
-                    }
-                    let (x, y) = positions[i];
+                for &i in &candidates {
+                    let node = &nodes[i];
+                    let (x, y) = position(i);
                     if x < left + 4. || x > right - 55. || y < top + 4. || y > bottom - 18. {
                         continue;
                     }
@@ -6530,17 +6667,20 @@ impl Workspace {
             .map
             .selected
             .and_then(|i| self.map.nodes.get(i).map(|node| (i, node)));
-        let filtered = self.map.visible.iter().filter(|&&value| value).count();
-        let browser = self
-            .map
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| self.map.visible.get(*i) == Some(&true))
-            .map(|(i, node)| (i, node))
-            .collect::<Vec<_>>();
-        let pages = browser.len().div_ceil(50).max(1);
+        let filtered = self.map.visible_ranked.len();
+        let pages = filtered.div_ceil(50).max(1);
         let page = self.map_page.min(pages - 1);
+        let browser = if self.map_browse {
+            self.map
+                .visible_ranked
+                .iter()
+                .skip(page * 50)
+                .take(50)
+                .map(|&i| (i, &self.map.nodes[i]))
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         div()
             .size_full()
             .p_4()
@@ -6597,6 +6737,7 @@ impl Workspace {
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.map_all = !this.map_all;
+                            this.map_focus = None;
                             this.map_page = 0;
                             this.update_map_visibility();
                             cx.notify();
@@ -6664,6 +6805,14 @@ impl Workspace {
                         )
                     }),
             )
+            .when(!self.map.nodes.is_empty() && self.map.kind != "Related", |node| {
+                node.child(text(
+                    format!("{} linked · {} connected clusters · {} unlinked",
+                        self.map.linked_nodes, self.map.clusters,
+                        self.map.nodes.len().saturating_sub(self.map.linked_nodes)),
+                    12., t.muted,
+                ))
+            })
             .child(
                 div()
                     .relative()
@@ -6783,41 +6932,28 @@ impl Workspace {
                                         .flex()
                                         .flex_col()
                                         .gap_1()
-                                        .child(text(
-                                            format!("{} results", browser.len()),
-                                            12.,
-                                            t.muted,
-                                        ))
+                                        .child(text(format!("{} results", filtered), 12., t.muted))
                                         .child(
                                             div()
                                                 .id("map-browser-scroll")
                                                 .min_h_0()
                                                 .flex_1()
                                                 .overflow_y_scroll()
-                                                .children(
-                                                    browser
-                                                        .into_iter()
-                                                        .skip(page * 50)
-                                                        .take(50)
-                                                        .map(|(i, node)| {
-                                                            quiet_button(
-                                                                ("map-row", i),
-                                                                node.label.clone(),
-                                                                None,
-                                                                t,
-                                                            )
-                                                            .w_full()
-                                                            .when(
-                                                                self.map.selected == Some(i),
-                                                                |node| node.bg(rgb(t.tint)),
-                                                            )
-                                                            .on_click(cx.listener(
-                                                                move |this, _, _, cx| {
-                                                                    this.map_select(i, true, cx)
-                                                                },
-                                                            ))
-                                                        }),
-                                                ),
+                                                .children(browser.into_iter().map(|(i, node)| {
+                                                    quiet_button(
+                                                        ("map-row", i),
+                                                        node.label.clone(),
+                                                        None,
+                                                        t,
+                                                    )
+                                                    .w_full()
+                                                    .when(self.map.selected == Some(i), |node| {
+                                                        node.bg(rgb(t.tint))
+                                                    })
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.map_select(i, true, cx)
+                                                    }))
+                                                })),
                                         )
                                         .child(
                                             div()
@@ -6855,10 +6991,13 @@ impl Workspace {
                         let id = node.id.clone();
                         let id_for_explore = id.clone();
                         let neighbors = self.map.neighbors.get(i).cloned().unwrap_or_default();
-                        let count = if paper_mode {
+                        let count = if self.map.kind == "Papers" {
+                            let incoming = neighbors.iter().filter(|&&e| self.map.edges[e].to == i).count();
+                            format!("{incoming} cited by · {} references", neighbors.len() - incoming)
+                        } else if paper_mode {
                             format!("{} connections", node.count)
                         } else {
-                            format!("{} papers", node.count)
+                            format!("{} papers · {} connected groups", node.count, neighbors.len())
                         };
                         div()
                             .absolute()
@@ -6886,6 +7025,9 @@ impl Workspace {
                                         quiet_button("map-clear", "", Some("close"), t).on_click(
                                             cx.listener(|this, _, _, cx| {
                                                 this.map.selected = None;
+                                                if this.map_focus.take().is_some() {
+                                                    this.update_map_visibility();
+                                                }
                                                 cx.notify();
                                             }),
                                         ),
@@ -6945,6 +7087,30 @@ impl Workspace {
                             )
                             .when(!neighbors.is_empty(), |card| {
                                 card.child(
+                                    quiet_button(
+                                        "map-focus",
+                                        if self.map_focus.is_some() {
+                                            "Show full map"
+                                        } else {
+                                            "Focus connections"
+                                        },
+                                        Some("graph"),
+                                        t,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.map_focus = if this.map_focus.is_some() {
+                                                None
+                                            } else {
+                                                Some(i)
+                                            };
+                                            this.map_page = 0;
+                                            this.update_map_visibility();
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                                .child(
                                     quiet_button(
                                         "map-connections",
                                         if self.map_connections {
@@ -7082,12 +7248,7 @@ impl Workspace {
                             "{filtered} of {} {} · {} connections",
                             self.map.nodes.len(),
                             if paper_mode { "papers" } else { "groups" },
-                            self.map
-                                .edges
-                                .iter()
-                                .filter(|edge| self.map.visible.get(edge.from) == Some(&true)
-                                    && self.map.visible.get(edge.to) == Some(&true))
-                                .count()
+                            self.map.visible_edges
                         ),
                         12.,
                         t.muted,
@@ -7101,6 +7262,26 @@ impl Workspace {
     }
     fn load_statistics(&mut self, cx: &mut Context<Self>) {
         self.stats = None;
+        let mut summary = StatsSummary::default();
+        for paper in &self.catalog.references {
+            if matches!(paper.kind.as_str(), "note" | "attachment")
+                || self
+                    .stats_folder
+                    .as_ref()
+                    .is_some_and(|id| !paper.collections.contains(id))
+            {
+                continue;
+            }
+            summary.total += 1;
+            summary.pdf += usize::from(has_pdf(paper));
+            let published = year(paper);
+            if published > 0 {
+                *summary.decades.entry(published / 10 * 10).or_default() += 1;
+            } else {
+                summary.unknown += 1;
+            }
+        }
+        self.stats_summary = summary;
         let library = self.library.clone();
         let scope = self.stats_folder.clone();
         let expected = scope.clone();
@@ -7195,7 +7376,7 @@ impl Workspace {
                 Some(
                     div()
                         .id((kind, i))
-                        .mt_3()
+                        .mt_1()
                         .p_2()
                         .rounded(px(7.))
                         .cursor_pointer()
@@ -7235,28 +7416,7 @@ impl Workspace {
     }
     fn statistics(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let t = self.theme();
-        let mut decades = BTreeMap::<i32, usize>::new();
-        let mut pdf = 0;
-        let mut total = 0;
-        let mut unknown = 0;
-        for paper in &self.catalog.references {
-            if matches!(paper.kind.as_str(), "note" | "attachment")
-                || self
-                    .stats_folder
-                    .as_ref()
-                    .is_some_and(|id| !paper.collections.contains(id))
-            {
-                continue;
-            }
-            total += 1;
-            pdf += usize::from(has_pdf(paper));
-            let published = year(paper);
-            if published > 0 {
-                *decades.entry(published / 10 * 10).or_default() += 1;
-            } else {
-                unknown += 1;
-            }
-        }
+        let StatsSummary { total, pdf, unknown, ref decades } = self.stats_summary;
         let max = decades.values().copied().max().unwrap_or(1) as f32;
         let authors = self
             .stats
@@ -7304,73 +7464,50 @@ impl Workspace {
                 )),
             ))
             .child(
-                div().flex().gap_6().children(
+                div().flex().gap_5().children(
                     [
-                        ("References", total.to_string()),
+                        ("References", total.to_string(), "In selected scope".to_owned()),
                         (
-                            "Distinct author names",
-                            if self.stats.is_none() {
-                                "…".into()
-                            } else {
-                                authors.len().to_string()
-                            },
+                            "Authors",
+                            if self.stats.is_none() { "…".into() } else { authors.len().to_string() },
+                            "Distinct author names".into(),
                         ),
-                        ("References with PDFs", pdf.to_string()),
+                        ("PDF coverage",
+                            if total == 0 { "—".into() } else { format!("{:.0}%", pdf as f32 / total as f32 * 100.) },
+                            format!("{pdf} available · {} missing", total.saturating_sub(pdf))),
                     ]
                     .into_iter()
-                    .map(|(label, count)| {
+                    .map(|(label, count, detail)| {
                         div()
-                            .flex_1()
-                            .border_b_1()
-                            .border_color(rgb(t.line))
-                            .pb_4()
+                            .flex_1().min_w_0()
+                            .border_b_1().border_color(rgb(t.line)).pb_4()
                             .child(text(label, 13., t.muted))
                             .child(heading(count, 32., t).mt_2())
+                            .child(text(detail, 12., t.muted).mt_1())
+                            .when(label == "PDF coverage" && total > 0, |node| {
+                                node.child(div().mt_3().w_full().h(px(5.)).rounded_full().bg(rgb(t.inset))
+                                    .child(div().h_full().w(gpui::relative(pdf as f32 / total as f32))
+                                        .rounded_full().bg(rgb(t.accent))))
+                            })
                     }),
                 ),
             )
             .child(
                 div()
                     .child(heading("Publications by decade", 17., t))
+                    .child(text(format!("{} dated · {unknown} without a publication year", total.saturating_sub(unknown)), 12., t.muted).mt_1())
                     .when(decades.is_empty(), |node| {
-                        node.child(text("No publication years recorded.", 13., t.muted))
+                        node.child(text("No publication years recorded.", 13., t.muted).mt_3())
                     })
-                    .child(
-                        div()
-                            .h(px(208.))
-                            .mt_4()
-                            .flex()
-                            .items_end()
-                            .gap_3()
-                            .children(decades.into_iter().map(|(decade, n)| {
-                                div()
-                                    .flex_1()
-                                    .max_w(px(95.))
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .items_center()
-                                    .child(text(n.to_string(), 12., t.muted))
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .h(px((n as f32 / max * 165.).max(3.)))
-                                            .rounded_t(px(5.))
-                                            .bg(rgb(t.accent)),
-                                    )
-                                    .child(text(format!("{decade}s"), 12., t.muted).mt_1())
-                            })),
-                    )
-                    .when(unknown > 0, |node| {
-                        node.child(
-                            text(
-                                format!("{unknown} without a publication year"),
-                                12.,
-                                t.muted,
-                            )
-                            .mt_2(),
-                        )
-                    }),
+                    .child(div().mt_3().flex().flex_col().gap_2().children(
+                        decades.iter().map(|(&decade, &n)| {
+                            div().flex().items_center().gap_3()
+                                .child(text(format!("{decade}s"), 13., t.muted).w(px(52.)))
+                                .child(div().flex_1().h(px(12.)).rounded(px(3.)).bg(rgb(t.inset))
+                                    .child(div().h_full().w(gpui::relative(n as f32 / max)).rounded(px(3.)).bg(rgb(t.accent))))
+                                .child(text(n.to_string(), 13., t.ink).w(px(48.)).text_right())
+                        })
+                    )),
             )
             .when(self.stats.is_none(), |node| {
                 node.child(text("Finding authors and topics…", 13., t.muted))
@@ -9115,6 +9252,14 @@ fn prepare_map(map: &mut MapData) {
             }
         }
     }
+    map.linked_nodes = connected;
+    map.clusters = split;
+    map.spatial = Arc::new(MapSpatial::new(&map.nodes));
+    map.ranked = (0..n).collect();
+    map.ranked
+        .sort_by_key(|&index| (std::cmp::Reverse(map.nodes[index].count), index));
+    map.visible_ranked = Arc::new(map.ranked.clone());
+    map.visible_edges = map.edges.len();
     map.neighbors = Arc::new(adjacency);
     map.visible = Arc::new(vec![true; n]);
 }
@@ -9127,10 +9272,13 @@ fn map_radius(node: &MapNode, count: usize, bounds: Bounds<Pixels>, zoom: f32) -
     ((3. + (node.count as f32).sqrt() * 1.25).min(12.) * density.min(1.)).max(1.)
 }
 fn node_position(node: &MapNode, bounds: Bounds<Pixels>, zoom: f32, pan: (f32, f32)) -> (f32, f32) {
+    map_screen(node.x, node.y, bounds, zoom, pan)
+}
+fn map_screen(x: f32, y: f32, bounds: Bounds<Pixels>, zoom: f32, pan: (f32, f32)) -> (f32, f32) {
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     (
-        f32::from(bounds.origin.x) + w * 0.5 + (node.x - 0.5) * w * zoom + pan.0,
-        f32::from(bounds.origin.y) + h * 0.5 + (node.y - 0.5) * h * zoom + pan.1,
+        f32::from(bounds.origin.x) + w * 0.5 + (x - 0.5) * w * zoom + pan.0,
+        f32::from(bounds.origin.y) + h * 0.5 + (y - 0.5) * h * zoom + pan.1,
     )
 }
 fn sunburst(t: Theme) -> gpui::Canvas<()> {
@@ -9178,6 +9326,40 @@ fn toggle(on: bool, t: Theme) -> gpui::Div {
 #[cfg(test)]
 mod map_tests {
     use super::*;
+
+    #[test]
+    fn spatial_queries_match_linear_scan_at_multiple_zoom_levels() {
+        let nodes = (0..100_000).map(|i| MapNode {
+            x: ((i * 37) % 1009) as f32 / 1009.,
+            y: ((i * 71 + i / 1009) % 1013) as f32 / 1013.,
+            id: String::new(), label: String::new(), authors: String::new(), count: 0,
+        }).collect::<Vec<_>>();
+        let spatial = MapSpatial::new(&nodes);
+        let queries = (0..300).map(|i| {
+            let x = ((i * 17) % 100) as f32 / 100.;
+            let y = ((i * 31) % 100) as f32 / 100.;
+            let radius = [0.002, 0.01, 0.04][i % 3];
+            ((x-radius,y-radius),(x+radius,y+radius))
+        }).collect::<Vec<_>>();
+        let contains = |node: &MapNode, min: (f32,f32), max: (f32,f32)| {
+            node.x >= min.0 && node.x <= max.0 && node.y >= min.1 && node.y <= max.1
+        };
+        let start = std::time::Instant::now();
+        let linear = queries.iter().map(|&(min,max)| nodes.iter().enumerate()
+            .filter_map(|(i,node)| contains(node,min,max).then_some(i)).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        let linear_time = start.elapsed();
+        let start = std::time::Instant::now();
+        let indexed = queries.iter().map(|&(min,max)| {
+            let mut candidates = spatial.query(min,max);
+            candidates.retain(|&i| contains(&nodes[i],min,max));
+            candidates.sort_unstable();
+            candidates
+        }).collect::<Vec<_>>();
+        let indexed_time = start.elapsed();
+        assert_eq!(linear,indexed);
+        eprintln!("100k nodes, 300 queries: linear={linear_time:?}, indexed={indexed_time:?}");
+    }
 
     #[test]
     fn full_graph_keeps_all_nodes_in_bounds_and_preserves_citation_edges() {
