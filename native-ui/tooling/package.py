@@ -28,7 +28,7 @@ def run(*arguments, **kwargs):
 
 
 def output(*arguments):
-    return run(*arguments, stdout=subprocess.PIPE, text=True).stdout.strip()
+    return run(*arguments, stdout=subprocess.PIPE, encoding="utf-8").stdout.strip()
 
 
 def sha256(path):
