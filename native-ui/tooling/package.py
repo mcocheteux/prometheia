@@ -161,7 +161,7 @@ def windows_package(app, output_path, version):
     )
     numeric, _, prerelease = version.partition("-rc.")
     product_version = f"{numeric}.{prerelease or 0}"
-    run(nsis, "/V2", f"/DINPUT_DIR={app}", f"/DOUTPUT_FILE={output_path}",
+    run(nsis, "/V2", "/WX", f"/DINPUT_DIR={app}", f"/DOUTPUT_FILE={output_path}",
         f"/DVERSION={version}", f"/DPRODUCT_VERSION={product_version}",
         str(NATIVE / "tooling/prometheia.nsi"))
 

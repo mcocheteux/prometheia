@@ -21,6 +21,7 @@ SetCompressor /SOLID lzma
 VIProductVersion "${PRODUCT_VERSION}"
 VIAddVersionKey "ProductName" "Prometheia"
 VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "Prometheia setup"
 VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 Mathieu Cocheteux"
 !insertmacro MUI_PAGE_WELCOME
@@ -45,14 +46,14 @@ Section "Prometheia"
   WriteRegStr HKCU "Software\Classes\prometheia" "" "URL:Prometheia"
   WriteRegStr HKCU "Software\Classes\prometheia" "URL Protocol" ""
   WriteRegStr HKCU "Software\Classes\prometheia\DefaultIcon" "" "$INSTDIR\prometheia.exe,0"
-  WriteRegStr HKCU "Software\Classes\prometheia\shell\open\command" "" '$"$INSTDIR\prometheia.exe$" $"%1$"'
+  WriteRegStr HKCU "Software\Classes\prometheia\shell\open\command" "" '"$INSTDIR\prometheia.exe" "%1"'
 
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Prometheia" "DisplayName" "Prometheia"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Prometheia" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Prometheia" "Publisher" "Mattiko"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Prometheia" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Prometheia" "DisplayIcon" "$INSTDIR\prometheia.exe"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Prometheia" "UninstallString" '$"$INSTDIR\uninstall.exe$"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Prometheia" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Prometheia" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Prometheia" "NoRepair" 1
 SectionEnd
@@ -60,7 +61,7 @@ SectionEnd
 Section "Uninstall"
   SetShellVarContext current
   ReadRegStr $0 HKCU "Software\Classes\prometheia\shell\open\command" ""
-  ${If} $0 == '$"$INSTDIR\prometheia.exe$" $"%1$"'
+  ${If} $0 == '"$INSTDIR\prometheia.exe" "%1"'
     DeleteRegKey HKCU "Software\Classes\prometheia"
   ${EndIf}
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Prometheia"
