@@ -1185,7 +1185,7 @@ impl Workspace {
         self.focus.focus(window, cx);
         cx.notify();
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub fn watch_activation(
         &mut self,
         activation: crate::activation::Activation,
@@ -8714,10 +8714,15 @@ impl Workspace {
                 .child(div().size(px(16.)).rounded(px(4.)).border_1().border_color(rgb(t.line)).when(on,|n|n.bg(rgb(t.accent)).child(icon("check",0xffffff))))
                 .child(text(f.name.clone(),13.,t.ink)).on_click(cx.listener(move|this,_,_,cx|{if let Some(draft)=this.settings_agent.as_mut(){if !draft.collections.remove(&id){draft.collections.insert(id.clone());}}cx.notify();}))})))
             .child(rule(t)).child(heading("MCP configuration",14.,t))
-            .child(text("Connect a client to this separate native preview library.",12.,t.muted))
+            .child(text("Connect a client to this library.",12.,t.muted))
             .child(div().flex().gap_2().children([("codex","Codex"),("claude","Claude Code")].into_iter().map(|(client,label)|button(client,label,Some("copy"),t,false).on_click(cx.listener(move|this,_,_,cx|{
-                let binary=std::env::current_exe().unwrap_or_else(|_|PathBuf::from("prometheia-gpui"));let quote=|s:&std::path::Path|format!("'{}'",s.to_string_lossy().replace('\'',"'\"'\"'"));
-                let cmd=if client=="codex"{format!("codex mcp add prometheia-gpui -- {} mcp --library {}",quote(&binary),quote(&this.directory))}else{format!("claude mcp add --transport stdio --scope user prometheia-gpui -- {} mcp --library {}",quote(&binary),quote(&this.directory))};
+                let binary=std::env::current_exe().unwrap_or_else(|_|PathBuf::from("prometheia"));
+                let quote=|path:&std::path::Path| {
+                    let escape = if cfg!(windows) { "''" } else { "'\"'\"'" };
+                    format!("'{}'", path.to_string_lossy().replace('\'', escape))
+                };
+                let server = if cfg!(feature = "release-app") { "prometheia" } else { "prometheia-gpui" };
+                let cmd=if client=="codex"{format!("codex mcp add {server} -- {} mcp --library {}",quote(&binary),quote(&this.directory))}else{format!("claude mcp add --transport stdio --scope user {server} -- {} mcp --library {}",quote(&binary),quote(&this.directory))};
                 cx.write_to_clipboard(ClipboardItem::new_string(cmd));this.status="MCP configuration copied.".into();cx.notify();
             })))))
     }

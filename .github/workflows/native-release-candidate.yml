@@ -1,0 +1,114 @@
+name: Native GPUI release candidate
+
+on:
+  push:
+    branches:
+      - codex/gpui-release-packaging
+      - 'release/**'
+    paths:
+      - 'native-ui/**'
+      - 'library/**'
+      - 'src-tauri/src/**'
+      - 'src-tauri/icons/**'
+      - 'tooling/prepare-rclone.mjs'
+      - 'tooling/rclone-go-security.patch'
+      - '.github/workflows/native-release-candidate.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 native installer
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTFLAGS: '-C target-feature=+crt-static'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.2'
+          architecture: x64
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install Rust and NSIS
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust installation failed.' }
+          rustup override set 1.100.1-x86_64-pc-windows-msvc
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed.' }
+          }
+      - name: Restore native build cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native-ui/target
+          key: gpui-windows-1.100.1-crt-static-${{ hashFiles('native-ui/Cargo.lock') }}
+      - name: Build native candidate
+        run: cargo build --manifest-path native-ui/Cargo.toml --release --locked --features release-app
+      - name: Test release and activation
+        run: cargo test --manifest-path native-ui/Cargo.toml --release --locked --features release-app
+      - name: Retain the tested native executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\native-binary" | Out-Null
+          Copy-Item native-ui/target/release/prometheia-gpui.exe "$env:RUNNER_TEMP\native-binary\prometheia.exe"
+          (git rev-parse HEAD).Trim() | Set-Content -Encoding ascii "$env:RUNNER_TEMP\native-binary\source-commit.txt"
+          $hash = (Get-FileHash "$env:RUNNER_TEMP\native-binary\prometheia.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  prometheia.exe" | Set-Content -Encoding ascii "$env:RUNNER_TEMP\native-binary\SHA256SUMS"
+      - name: Upload tested executable
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: prometheia-gpui-windows-x64-binary
+          path: ${{ runner.temp }}/native-binary/
+          if-no-files-found: error
+      - name: Save native build cache
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native-ui/target
+          key: gpui-windows-1.100.1-crt-static-${{ hashFiles('native-ui/Cargo.lock') }}
+      - name: Build NSIS distribution
+        run: |
+          python native-ui/tooling/package.py --target x86_64-pc-windows-msvc --binary native-ui/target/release/prometheia-gpui.exe --output "$env:RUNNER_TEMP\native-windows"
+      - name: Upload unsigned Windows candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: prometheia-gpui-windows-x64
+          path: ${{ runner.temp }}/native-windows/
+          if-no-files-found: error
+      - name: Verify the exact installer
+        shell: pwsh
+        run: |
+          $package = Get-ChildItem "$env:RUNNER_TEMP\native-windows\*.exe" | Select-Object -First 1
+          $location = Join-Path $env:RUNNER_TEMP PrometheiaCandidate
+          $installer = Start-Process -FilePath $package.FullName -ArgumentList "/S /D=$location" -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { throw "NSIS exited with code $($installer.ExitCode)." }
+          $env:PROMETHEIA_PDFIUM_LIBRARY = "$location\pdfium.dll"
+          cargo test --manifest-path native-ui/Cargo.toml --release --locked --features release-app native_projection_matches_real_pdf_content
+          if ($LASTEXITCODE -ne 0) { throw 'Native PDFium renderer test failed.' }
+          python native-ui/tooling/smoke_release.py "$location\prometheia.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Native command or activation smoke failed.' }
+          $protocol = (Get-Item 'HKCU:\Software\Classes\prometheia\shell\open\command').GetValue('')
+          if ($protocol -ne ('"' + $location + '\prometheia.exe" "%1"')) { throw 'Connector registration is incorrect.' }
+          $uninstaller = Start-Process -FilePath "$location\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($uninstaller.ExitCode -ne 0) { throw 'Uninstall failed.' }
